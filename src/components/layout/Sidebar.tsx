@@ -1,6 +1,8 @@
 import { NavLink } from "react-router-dom";
 import { NAV_ITEMS } from "@/components/layout/navItems";
 import ThemeToggle from "@/components/layout/ThemeToggle";
+import PrivacyToggle from "@/components/layout/PrivacyToggle";
+import { useAuth } from "@/components/auth/LoginGate";
 import { useFinance } from "@/context/FinanceContext";
 import { formatMoney } from "@/lib/format";
 
@@ -53,8 +55,29 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 export default function Sidebar() {
-  const { netWorth, data } = useFinance();
-  const hasClosureLast = Object.keys(data.closures).length > 0;
+  const { netWorth, syncState, syncNow } = useFinance();
+  const { lockApp, isCloudAuth } = useAuth();
+
+  const syncLabel =
+    !isCloudAuth || syncState === "local"
+      ? "حفظ محلي على جهازك"
+      : syncState === "loading"
+        ? "جاري التحميل…"
+        : syncState === "syncing"
+          ? "جاري المزامنة…"
+          : syncState === "error"
+            ? "تعذر المزامنة"
+            : "متزامن سحابيًا";
+
+  const syncIcon =
+    !isCloudAuth || syncState === "local"
+      ? "ri-hard-drive-2-line text-foreground-400"
+      : syncState === "loading" || syncState === "syncing"
+        ? "ri-loader-4-line animate-spin text-primary-600"
+        : syncState === "error"
+          ? "ri-cloud-off-line text-expense"
+          : "ri-cloud-line text-income";
+
   return (
     <aside className="sticky top-0 hidden h-screen w-[268px] shrink-0 flex-col border-e border-background-200 bg-background-50 px-4 py-5 lg:flex">
       <div className="px-1">
@@ -66,16 +89,41 @@ export default function Sidebar() {
       </div>
 
       <div className="mt-4 rounded-2xl border border-background-200 bg-background-100 p-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-1.5">
           <span className="text-[11px] font-medium text-foreground-500">إجمالي أموالي</span>
-          <ThemeToggle />
+          <div className="flex items-center gap-1">
+            <PrivacyToggle />
+            <ThemeToggle />
+          </div>
         </div>
         <p className="mt-1.5 font-heading text-base font-semibold tabular-nums text-primary-700 dark:text-primary-600">
           {formatMoney(netWorth)}
         </p>
-        <p className="mt-1 text-[10px] leading-4 text-foreground-400">
-          {hasClosureLast ? "يتم حفظ كل تغيير على جهازك" : "بياناتك محفوظة على جهازك فقط"}
-        </p>
+        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-background-200 pt-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (isCloudAuth) void syncNow();
+            }}
+            disabled={!isCloudAuth}
+            className={`inline-flex items-center gap-1 text-[10px] text-foreground-500 ${
+              isCloudAuth ? "cursor-pointer hover:text-primary-700" : "cursor-default"
+            }`}
+            title={isCloudAuth ? "اضغط للمزامنة الفورية مع Supabase" : "حفظ محلي"}
+          >
+            <i className={`${syncIcon} text-xs`} aria-hidden="true" />
+            <span>{syncLabel}</span>
+          </button>
+          <button
+            type="button"
+            onClick={lockApp}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-foreground-600 transition-colors hover:bg-expense-soft hover:text-expense"
+            title="قفل التطبيق والعودة لشاشة الدخول"
+          >
+            <i className="ri-lock-line text-xs" aria-hidden="true" />
+            قفل
+          </button>
+        </div>
       </div>
     </aside>
   );

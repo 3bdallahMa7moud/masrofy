@@ -1,8 +1,18 @@
-import type { FinanceData, Transaction, TxKind } from "@/types";
+import type {
+  AssetHolding,
+  AssetKind,
+  FinanceData,
+  Installment,
+  QuickPreset,
+  RecurringCadence,
+  RecurringItem,
+  Transaction,
+  TxKind,
+} from "@/types";
 import { DEFAULT_ACCOUNTS, DEFAULT_CATEGORIES } from "@/data/defaults";
 
 export const STORAGE_KEY = "masrofy.data.v1";
-export const DATA_VERSION = 1;
+export const DATA_VERSION = 2;
 
 const TX_KINDS: TxKind[] = [
   "expense",
@@ -16,6 +26,9 @@ const TX_KINDS: TxKind[] = [
   "save_out",
 ];
 
+const CADENCES: RecurringCadence[] = ["monthly", "weekly", "yearly"];
+const ASSET_KINDS: AssetKind[] = ["gold_24", "gold_21", "gold_18", "usd", "eur", "sar", "other"];
+
 export function createEmptyData(): FinanceData {
   return {
     version: DATA_VERSION,
@@ -25,8 +38,12 @@ export function createEmptyData(): FinanceData {
     budgets: {},
     debts: [],
     goals: [],
+    presets: [],
+    recurring: [],
+    installments: [],
+    assets: [],
     closures: {},
-    settings: { theme: "light", lastBackupAt: null },
+    settings: { theme: "light", privacyMode: false, lastBackupAt: null },
   };
 }
 
@@ -41,6 +58,10 @@ function num(value: unknown, fallback = 0): number {
 
 function str(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
+}
+
+function todayYmd(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
 function normalizeTransactions(raw: unknown): Transaction[] {
@@ -65,6 +86,89 @@ function normalizeTransactions(raw: unknown): Transaction[] {
       };
     })
     .filter((tx) => tx.amount > 0 && tx.accountId);
+}
+
+function normalizePresets(raw: unknown): QuickPreset[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(isObject)
+    .map((item, index) => ({
+      id: str(item.id) || `preset-import-${index}`,
+      title: str(item.title, "قالب"),
+      kind: item.kind === "income" ? ("income" as const) : ("expense" as const),
+      amount: Math.abs(num(item.amount)),
+      categoryId: item.categoryId ? str(item.categoryId) : undefined,
+      accountId: str(item.accountId),
+      icon: str(item.icon, "ri-flashlight-line"),
+      color: str(item.color, "#2F7E6A"),
+    }))
+    .filter((item) => item.amount > 0 && item.accountId);
+}
+
+function normalizeRecurring(raw: unknown): RecurringItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(isObject)
+    .map((item, index) => ({
+      id: str(item.id) || `rec-import-${index}`,
+      title: str(item.title, "معاملة متكررة"),
+      kind: item.kind === "income" ? ("income" as const) : ("expense" as const),
+      amount: Math.abs(num(item.amount)),
+      categoryId: item.categoryId ? str(item.categoryId) : undefined,
+      accountId: str(item.accountId),
+      cadence: CADENCES.includes(item.cadence as RecurringCadence)
+        ? (item.cadence as RecurringCadence)
+        : "monthly",
+      nextDueDate: str(item.nextDueDate) || todayYmd(),
+      active: item.active !== false,
+      note: item.note ? str(item.note) : undefined,
+      lastLoggedAt: item.lastLoggedAt ? str(item.lastLoggedAt) : undefined,
+      createdAt: str(item.createdAt) || new Date().toISOString(),
+    }))
+    .filter((item) => item.amount > 0 && item.accountId);
+}
+
+function normalizeInstallments(raw: unknown): Installment[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(isObject)
+    .map((item, index) => {
+      const totalCount = Math.max(1, Math.round(num(item.totalCount, 1)));
+      const paidCount = Math.min(totalCount, Math.max(0, Math.round(num(item.paidCount, 0))));
+      return {
+        id: str(item.id) || `inst-import-${index}`,
+        title: str(item.title, "قسط"),
+        provider: item.provider ? str(item.provider) : undefined,
+        installmentAmount: Math.abs(num(item.installmentAmount)),
+        totalCount,
+        paidCount,
+        nextDueDate: str(item.nextDueDate) || todayYmd(),
+        accountId: str(item.accountId),
+        categoryId: item.categoryId ? str(item.categoryId) : undefined,
+        note: item.note ? str(item.note) : undefined,
+        createdAt: str(item.createdAt) || new Date().toISOString(),
+      };
+    })
+    .filter((item) => item.installmentAmount > 0 && item.accountId);
+}
+
+function normalizeAssets(raw: unknown): AssetHolding[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(isObject)
+    .map((item, index) => ({
+      id: str(item.id) || `asset-import-${index}`,
+      name: str(item.name, "أصل"),
+      kind: ASSET_KINDS.includes(item.kind as AssetKind) ? (item.kind as AssetKind) : "other",
+      quantity: Math.abs(num(item.quantity)),
+      unit: str(item.unit, "وحدة"),
+      buyPricePerUnit: Math.abs(num(item.buyPricePerUnit)),
+      currentPricePerUnit: Math.abs(num(item.currentPricePerUnit)),
+      note: item.note ? str(item.note) : undefined,
+      updatedAt: str(item.updatedAt) || new Date().toISOString(),
+      createdAt: str(item.createdAt) || new Date().toISOString(),
+    }))
+    .filter((item) => item.quantity > 0);
 }
 
 function normalize(raw: Record<string, unknown>): FinanceData {
@@ -139,12 +243,22 @@ function normalize(raw: Record<string, unknown>): FinanceData {
     budgets: budgetsRaw as FinanceData["budgets"],
     debts,
     goals,
+    presets: normalizePresets(raw.presets),
+    recurring: normalizeRecurring(raw.recurring),
+    installments: normalizeInstallments(raw.installments),
+    assets: normalizeAssets(raw.assets),
     closures: isObject(raw.closures) ? (raw.closures as FinanceData["closures"]) : {},
     settings: {
       theme: settingsRaw.theme === "dark" ? "dark" : "light",
+      privacyMode: Boolean(settingsRaw.privacyMode),
       lastBackupAt: settingsRaw.lastBackupAt ? str(settingsRaw.lastBackupAt) : null,
     },
   };
+}
+
+export function normalizeFinanceData(raw: unknown): FinanceData {
+  if (!isObject(raw)) return createEmptyData();
+  return normalize(raw);
 }
 
 export function loadData(): FinanceData {

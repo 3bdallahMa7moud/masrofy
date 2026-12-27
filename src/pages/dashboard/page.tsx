@@ -10,6 +10,7 @@ import EmptyState from "@/components/ui/EmptyState";
 import Progress from "@/components/ui/Progress";
 import TransactionRow from "@/components/transaction/TransactionRow";
 import { CategoryPieChart, DailyExpenseChart } from "@/pages/dashboard/components/Charts";
+import QuickPresetsCard from "@/pages/dashboard/components/QuickPresetsCard";
 import {
   addMonths,
   currentMonthKey,
@@ -19,11 +20,14 @@ import {
   percentChange,
 } from "@/lib/format";
 import {
+  assetsTotals,
   dailyAverage,
   debtsTotals,
   goalsTotal,
+  installmentsSummary,
   monthStats,
   monthTransactions,
+  recurringMonthlyTotals,
 } from "@/lib/selectors";
 
 export default function Dashboard() {
@@ -41,6 +45,9 @@ export default function Dashboard() {
   );
   const debts = useMemo(() => debtsTotals(data.debts), [data.debts]);
   const goalsTotalValue = useMemo(() => goalsTotal(data.goals), [data.goals]);
+  const assetsTotalValue = useMemo(() => assetsTotals(data.assets).value, [data.assets]);
+  const recurringSummary = useMemo(() => recurringMonthlyTotals(data.recurring), [data.recurring]);
+  const instSummary = useMemo(() => installmentsSummary(data.installments), [data.installments]);
   const budget = data.budgets[month];
   const monthList = useMemo(() => monthTransactions(transactions, month), [transactions, month]);
   const recent = useMemo(
@@ -73,6 +80,11 @@ export default function Dashboard() {
               <span className="text-background-50/85">
                 مدخرات: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(goalsTotalValue, { compact: true })}</strong>
               </span>
+              {assetsTotalValue > 0 ? (
+                <span className="text-background-50/85">
+                  ذهب وعملات: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(assetsTotalValue, { compact: true })}</strong>
+                </span>
+              ) : null}
               <span className="text-background-50/85">
                 لي عند الآخرين: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(debts.lentOutstanding, { compact: true })}</strong>
               </span>
@@ -102,6 +114,24 @@ export default function Dashboard() {
           </div>
         </div>
       </section>
+
+      {recurringSummary.dueCount > 0 ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-primary-300/60 bg-primary-50 px-4 py-3 text-xs text-primary-800 dark:bg-primary-50 dark:text-primary-800">
+          <span className="flex items-center gap-2 font-medium">
+            <i className="ri-repeat-2-line text-base" aria-hidden="true" />
+            لديك {recurringSummary.dueCount} معاملة متكررة أو اشتراك حان موعد تسجيلها الآن.
+          </span>
+          <Link
+            to="/recurring"
+            className="inline-flex items-center gap-1 rounded-lg bg-primary-600 px-3 py-1.5 text-[11px] font-semibold text-background-50 transition-colors hover:bg-primary-700"
+          >
+            مراجعة وتسجيل
+            <i className="ri-arrow-left-line" aria-hidden="true" />
+          </Link>
+        </div>
+      ) : null}
+
+      <QuickPresetsCard />
 
       <section className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard
@@ -265,6 +295,14 @@ export default function Dashboard() {
                 <span className="text-foreground-600">ديون قائمة</span>
                 <span className="font-semibold tabular-nums text-foreground-950">{data.debts.length}</span>
               </li>
+              {instSummary.activeCount > 0 ? (
+                <li className="flex items-center justify-between gap-2">
+                  <span className="text-foreground-600">أقساط متبقية</span>
+                  <span className="font-semibold tabular-nums text-expense">
+                    {formatMoney(instSummary.remainingTotal, { compact: true })}
+                  </span>
+                </li>
+              ) : null}
               <li className="flex items-center justify-between gap-2 border-t border-background-100 pt-2.5">
                 <span className="text-foreground-600">صافي الشهر</span>
                 <span className={`font-semibold tabular-nums ${stats.net >= 0 ? "text-income" : "text-expense"}`}>

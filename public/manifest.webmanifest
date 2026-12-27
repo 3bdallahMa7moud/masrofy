@@ -1,0 +1,19 @@
+{
+  "name": "مصروفاتي — إدارة الأموال الشخصية",
+  "short_name": "مصروفاتي",
+  "description": "تطبيق شخصي لإدارة الأموال والمصروفات والميزانية الشهرية والأقساط والذهب والعملات.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf9f5",
+  "theme_color": "#0f3d33",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

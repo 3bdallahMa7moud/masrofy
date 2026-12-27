@@ -1,4 +1,4 @@
-import type { Debt, FinanceData, Goal, Transaction } from "@/types";
+import type { AssetHolding, Debt, FinanceData, Goal, Installment, RecurringItem, Transaction } from "@/types";
 import { daysInMonth, monthKeyOf } from "@/lib/format";
 
 export interface AccountEffect {
@@ -126,11 +126,61 @@ export function goalsTotal(goals: Goal[]): number {
   return goals.reduce((sum, goal) => sum + goal.saved, 0);
 }
 
+export function assetsTotals(assets: AssetHolding[]): { value: number; cost: number; profit: number } {
+  let value = 0;
+  let cost = 0;
+  assets.forEach((asset) => {
+    value += asset.quantity * asset.currentPricePerUnit;
+    cost += asset.quantity * asset.buyPricePerUnit;
+  });
+  return { value, cost, profit: value - cost };
+}
+
+export function installmentsSummary(installments: Installment[]): {
+  remainingTotal: number;
+  monthlyBurden: number;
+  activeCount: number;
+} {
+  let remainingTotal = 0;
+  let monthlyBurden = 0;
+  let activeCount = 0;
+  installments.forEach((item) => {
+    const left = Math.max(0, item.totalCount - item.paidCount);
+    if (left > 0) {
+      activeCount += 1;
+      remainingTotal += left * item.installmentAmount;
+      monthlyBurden += item.installmentAmount;
+    }
+  });
+  return { remainingTotal, monthlyBurden, activeCount };
+}
+
+export function recurringMonthlyTotals(items: RecurringItem[]): { expense: number; income: number; dueCount: number } {
+  const today = new Date().toISOString().slice(0, 10);
+  let expense = 0;
+  let income = 0;
+  let dueCount = 0;
+  items.forEach((item) => {
+    if (!item.active) return;
+    const monthly =
+      item.cadence === "weekly"
+        ? (item.amount * 52) / 12
+        : item.cadence === "yearly"
+          ? item.amount / 12
+          : item.amount;
+    if (item.kind === "expense") expense += monthly;
+    else income += monthly;
+    if (item.nextDueDate <= today) dueCount += 1;
+  });
+  return { expense, income, dueCount };
+}
+
 export function computeNetWorth(data: FinanceData): number {
   const balances = computeBalances(data.accounts, data.transactions);
-  const accountsTotal = Object.values(balances).reduce((sum, value) => sum + value, 0);
+  const accountsTotalValue = Object.values(balances).reduce((sum, value) => sum + value, 0);
   const { lentOutstanding, borrowedOutstanding } = debtsTotals(data.debts);
-  return accountsTotal + goalsTotal(data.goals) + lentOutstanding - borrowedOutstanding;
+  const { value: assetsValue } = assetsTotals(data.assets);
+  return accountsTotalValue + goalsTotal(data.goals) + assetsValue + lentOutstanding - borrowedOutstanding;
 }
 
 export function accountsTotal(data: FinanceData): number {

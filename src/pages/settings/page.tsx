@@ -1,12 +1,12 @@
 import { useMemo, useRef, useState } from "react";
 import type { Category } from "@/types";
 import { useFinance } from "@/context/FinanceContext";
+import { useAuth } from "@/components/auth/LoginGate";
 import { PageHeader } from "@/components/ui/StatCard";
 import Button from "@/components/ui/Button";
 import Card, { CardHeader } from "@/components/ui/Card";
 import Modal from "@/components/ui/Modal";
 import CategoryModal from "@/pages/settings/components/CategoryModal";
-import CodeExportCard from "@/pages/settings/components/CodeExportCard";
 import { downloadFile } from "@/lib/csv";
 import { formatDate, formatMoney } from "@/lib/format";
 
@@ -29,7 +29,12 @@ export default function SettingsPage() {
     importBackup,
     resetAll,
     deleteCategory,
+    syncState,
+    lastSyncedAt,
+    syncError,
+    syncNow,
   } = useFinance();
+  const { isCloudAuth, userEmail } = useAuth();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [categoryModal, setCategoryModal] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
@@ -216,8 +221,6 @@ export default function SettingsPage() {
         </div>
       </Card>
 
-      <CodeExportCard />
-
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader title="بياناتك" subtitle="ملخص ما هو محفوظ على جهازك" icon="ri-file-list-3-line" />
@@ -246,12 +249,28 @@ export default function SettingsPage() {
             </li>
             <li className="flex items-start gap-1.5">
               <i className="ri-check-line mt-0.5 text-primary-600" aria-hidden="true" />
-              التخزين محلي في متصفحك بدون خادم أو حساب
+              {isCloudAuth
+                ? `مزامنة سحابية مفعّلة عبر Supabase (${userEmail || "حسابك"})`
+                : "التخزين محلي في متصفحك حاليًا (أضف مفاتيح Supabase لتفعيل المزامنة)"}
             </li>
-            <li className="flex items-start gap-1.5">
-              <i className="ri-check-line mt-0.5 text-primary-600" aria-hidden="true" />
-              لا يتم إرسال أي بيانات إلى الإنترنت
-            </li>
+            {isCloudAuth ? (
+              <li className="flex items-center justify-between gap-2 rounded-lg bg-background-100 px-2.5 py-2">
+                <span className="text-[11px] text-foreground-600">
+                  {syncState === "synced" && lastSyncedAt
+                    ? `آخر مزامنة: ${formatDate(lastSyncedAt, true)}`
+                    : syncState === "syncing"
+                      ? "جاري المزامنة…"
+                      : syncError || "جاهز للمزامنة"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void syncNow()}
+                  className="cursor-pointer rounded-md bg-primary-600 px-2.5 py-1 text-[10px] font-semibold text-background-50 hover:bg-primary-700"
+                >
+                  مزامنة الآن
+                </button>
+              </li>
+            ) : null}
           </ul>
         </Card>
 

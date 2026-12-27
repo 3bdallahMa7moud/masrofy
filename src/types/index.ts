@@ -91,8 +91,66 @@ export interface Goal {
   createdAt: string;
 }
 
+export interface QuickPreset {
+  id: string;
+  title: string;
+  kind: "expense" | "income";
+  amount: number;
+  categoryId?: string;
+  accountId: string;
+  icon: string;
+  color: string;
+}
+
+export type RecurringCadence = "monthly" | "weekly" | "yearly";
+
+export interface RecurringItem {
+  id: string;
+  title: string;
+  kind: "expense" | "income";
+  amount: number;
+  categoryId?: string;
+  accountId: string;
+  cadence: RecurringCadence;
+  nextDueDate: string;
+  active: boolean;
+  note?: string;
+  lastLoggedAt?: string;
+  createdAt: string;
+}
+
+export interface Installment {
+  id: string;
+  title: string;
+  provider?: string;
+  installmentAmount: number;
+  totalCount: number;
+  paidCount: number;
+  nextDueDate: string;
+  accountId: string;
+  categoryId?: string;
+  note?: string;
+  createdAt: string;
+}
+
+export type AssetKind = "gold_24" | "gold_21" | "gold_18" | "usd" | "eur" | "sar" | "other";
+
+export interface AssetHolding {
+  id: string;
+  name: string;
+  kind: AssetKind;
+  quantity: number;
+  unit: string;
+  buyPricePerUnit: number;
+  currentPricePerUnit: number;
+  note?: string;
+  updatedAt: string;
+  createdAt: string;
+}
+
 export interface Settings {
   theme: "light" | "dark";
+  privacyMode: boolean;
   lastBackupAt: string | null;
 }
 
@@ -104,6 +162,10 @@ export interface FinanceData {
   budgets: Record<string, Budget>;
   debts: Debt[];
   goals: Goal[];
+  presets: QuickPreset[];
+  recurring: RecurringItem[];
+  installments: Installment[];
+  assets: AssetHolding[];
   closures: Record<string, MonthClosure>;
   settings: Settings;
 }
