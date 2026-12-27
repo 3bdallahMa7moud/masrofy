@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 interface ModalProps {
   open: boolean;
@@ -33,7 +34,7 @@ export default function Modal({ open, onClose, title, description, children, foo
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true">
       <button
         type="button"
@@ -61,6 +62,7 @@ export default function Modal({ open, onClose, title, description, children, foo
         {children}
         {footer ? <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{footer}</div> : null}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
