@@ -173,18 +173,31 @@ function normalizeAssets(raw: unknown): AssetHolding[] {
 
 function normalize(raw: Record<string, unknown>): FinanceData {
   const base = createEmptyData();
-  const accounts = Array.isArray(raw.accounts)
+  const normalizedAccounts = Array.isArray(raw.accounts)
     ? raw.accounts
         .filter((item) => isObject(item))
-        .map((item, index) => ({
-          id: str(item.id) || `acc-import-${index}`,
-          name: str(item.name, "حساب"),
-          type: (str(item.type, "custom") as FinanceData["accounts"][number]["type"]) || "custom",
-          openingBalance: num(item.openingBalance),
-          color: str(item.color, "#2F7E6A"),
-          icon: str(item.icon, "ri-wallet-3-line"),
-        }))
+        .map((item, index) => {
+          const id = str(item.id) || `acc-import-${index}`;
+          const rawName = str(item.name, "حساب");
+          return {
+            id,
+            name: id === "acc-cash" && rawName === "الكاش" ? "كاش ورقي" : rawName,
+            type: (str(item.type, "custom") as FinanceData["accounts"][number]["type"]) || "custom",
+            openingBalance: num(item.openingBalance),
+            color: str(item.color, "#2F7E6A"),
+            icon: str(item.icon, "ri-wallet-3-line"),
+          };
+        })
     : base.accounts;
+
+  const hasOnlyOriginalTwoDefaults =
+    normalizedAccounts.length === 2 &&
+    normalizedAccounts.some((acc) => acc.id === "acc-cash") &&
+    normalizedAccounts.some((acc) => acc.id === "acc-instapay");
+
+  const accounts = hasOnlyOriginalTwoDefaults
+    ? [...normalizedAccounts, { ...DEFAULT_ACCOUNTS[2] }]
+    : normalizedAccounts;
 
   const categories = Array.isArray(raw.categories)
     ? raw.categories

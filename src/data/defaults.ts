@@ -33,16 +33,23 @@ export const DEFAULT_CATEGORIES: Category[] = [
 ];
 
 export const ACCOUNT_TYPES: { value: AccountType; label: string; icon: string; color: string }[] = [
-  { value: "cash", label: "كاش", icon: "ri-wallet-3-line", color: "#2F7E6A" },
+  { value: "cash", label: "كاش ورقي", icon: "ri-money-dollar-box-line", color: "#2F7E6A" },
   { value: "instapay", label: "إنستا باي", icon: "ri-exchange-dollar-line", color: "#5C7CFA" },
-  { value: "vodafone", label: "فودافون كاش", icon: "ri-smartphone-line", color: "#D2604B" },
-  { value: "wallet", label: "محفظة إلكترونية", icon: "ri-wallet-line", color: "#C48B2C" },
+  { value: "wallet", label: "محفظة كاش", icon: "ri-smartphone-line", color: "#D2604B" },
+  { value: "vodafone", label: "فودافون كاش", icon: "ri-smartphone-line", color: "#C94F5A" },
   { value: "bank", label: "حساب بنكي", icon: "ri-bank-line", color: "#3B82C4" },
   { value: "custom", label: "حساب مخصص", icon: "ri-shield-star-line", color: "#7C5CD6" },
 ];
 
 export const DEFAULT_ACCOUNTS: Account[] = [
-  { id: "acc-cash", name: "الكاش", type: "cash", openingBalance: 0, color: "#2F7E6A", icon: "ri-wallet-3-line" },
+  {
+    id: "acc-cash",
+    name: "كاش ورقي",
+    type: "cash",
+    openingBalance: 0,
+    color: "#2F7E6A",
+    icon: "ri-money-dollar-box-line",
+  },
   {
     id: "acc-instapay",
     name: "إنستا باي",
@@ -50,6 +57,14 @@ export const DEFAULT_ACCOUNTS: Account[] = [
     openingBalance: 0,
     color: "#5C7CFA",
     icon: "ri-exchange-dollar-line",
+  },
+  {
+    id: "acc-wallet-cash",
+    name: "محفظة كاش",
+    type: "wallet",
+    openingBalance: 0,
+    color: "#D2604B",
+    icon: "ri-smartphone-line",
   },
 ];
 
