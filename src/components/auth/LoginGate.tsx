@@ -177,7 +177,16 @@ export default function LoginGate({ children }: { children: ReactNode }) {
           password,
         });
         if (authError || !data.user) {
-          setError("البريد الإلكتروني أو كلمة المرور غير صحيحة.");
+          const msg = (authError?.message || "").toLowerCase();
+          if (msg.includes("email not confirmed")) {
+            setError("الحساب غير مؤكد بعد — فعّل Auto Confirm User من Supabase ← Authentication ← Users.");
+          } else if (msg.includes("invalid api key") || msg.includes("apikey")) {
+            setError("مفتاح VITE_SUPABASE_ANON_KEY غير صحيح في إعدادات Vercel.");
+          } else if (msg.includes("invalid login credentials")) {
+            setError("البريد الإلكتروني أو كلمة المرور غير مطابقة للحساب المُنشأ في Supabase.");
+          } else {
+            setError(`تعذر تسجيل الدخول: ${authError?.message || "خطأ غير متوقع"}`);
+          }
           return;
         }
         setUserId(data.user.id);
