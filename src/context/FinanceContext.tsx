@@ -61,7 +61,8 @@ interface DebtInput {
   date: string;
   dueDate?: string;
   note?: string;
-  accountId: string;
+  accountId?: string;
+  affectBalance?: boolean;
 }
 
 interface DebtPaymentInput {
@@ -545,7 +546,9 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
 
   const addDebt = useCallback((input: DebtInput) => {
     const amount = Math.abs(input.amount);
-    if (!amount || !input.person.trim() || !input.accountId) return;
+    const shouldAffectBalance = input.affectBalance === true;
+    if (!amount || !input.person.trim()) return;
+    if (shouldAffectBalance && !input.accountId) return;
     const debtId = uid("debt");
     const date = input.date || new Date().toISOString();
     const debt: Debt = {
@@ -559,22 +562,26 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       payments: [],
       createdAt: new Date().toISOString(),
     };
-    const transaction: Transaction = {
-      id: uid("tx"),
-      kind: input.direction === "lent" ? "lend" : "borrow",
-      amount,
-      title:
-        input.direction === "lent" ? `إقراض ${debt.person}` : `اقتراض من ${debt.person}`,
-      date,
-      accountId: input.accountId,
-      note: debt.note,
-      refId: debtId,
-      createdAt: new Date().toISOString(),
-    };
+    const nextTransactions: Transaction[] = shouldAffectBalance && input.accountId
+      ? [
+          {
+            id: uid("tx"),
+            kind: input.direction === "lent" ? "lend" : "borrow",
+            amount,
+            title:
+              input.direction === "lent" ? `إقراض ${debt.person}` : `اقتراض من ${debt.person}`,
+            date,
+            accountId: input.accountId,
+            note: debt.note,
+            refId: debtId,
+            createdAt: new Date().toISOString(),
+          },
+        ]
+      : [];
     setData((prev) => ({
       ...prev,
       debts: [debt, ...prev.debts],
-      transactions: [transaction, ...prev.transactions],
+      transactions: [...nextTransactions, ...prev.transactions],
     }));
   }, []);
 

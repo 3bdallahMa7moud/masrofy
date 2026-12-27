@@ -31,6 +31,7 @@ export function DebtFormModal({ open, onClose, defaultDirection = "lent" }: Debt
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(todayInput());
   const [dueDate, setDueDate] = useState("");
+  const [affectBalance, setAffectBalance] = useState(false);
   const [accountId, setAccountId] = useState(accounts[0]?.id || "");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
@@ -42,6 +43,7 @@ export function DebtFormModal({ open, onClose, defaultDirection = "lent" }: Debt
     setAmount("");
     setDate(todayInput());
     setDueDate("");
+    setAffectBalance(false);
     setAccountId(accounts[0]?.id || "");
     setNote("");
     setError("");
@@ -57,7 +59,7 @@ export function DebtFormModal({ open, onClose, defaultDirection = "lent" }: Debt
       setError("أدخل مبلغًا صحيحًا.");
       return;
     }
-    if (!accountId) {
+    if (affectBalance && !accountId) {
       setError("اختر الحساب الذي تمت منه الحركة.");
       return;
     }
@@ -67,7 +69,8 @@ export function DebtFormModal({ open, onClose, defaultDirection = "lent" }: Debt
       amount: value,
       date: dateToIso(date),
       dueDate: dueDate ? dateToIso(dueDate) : undefined,
-      accountId,
+      accountId: affectBalance ? accountId : undefined,
+      affectBalance,
       note,
     });
     onClose();
@@ -129,18 +132,58 @@ export function DebtFormModal({ open, onClose, defaultDirection = "lent" }: Debt
           </Field>
         </div>
 
-        <Field
-          label={direction === "lent" ? "الحساب الذي خرج منه المبلغ" : "الحساب الذي استلمت فيه المبلغ"}
-          hint={accounts[0] ? `الرصيد: ${formatMoney(balances[accountId] || 0)}` : undefined}
-        >
-          <Select value={accountId} onChange={(event) => setAccountId(event.target.value)}>
-            {accounts.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        <div className="space-y-2 rounded-xl border border-background-200 bg-background-100/70 p-3">
+          <p className="text-xs font-medium text-foreground-700">تأثير التسجيل على رصيد حسابك الآن</p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setAffectBalance(false)}
+              className={`cursor-pointer rounded-lg border px-3 py-2 text-start text-xs transition-colors ${
+                !affectBalance
+                  ? "border-primary-500 bg-primary-50 font-semibold text-primary-800"
+                  : "border-background-200 bg-background-50 text-foreground-600"
+              }`}
+            >
+              <span className="block">دين سابق (يؤثر عند السداد فقط)</span>
+              <span className="mt-0.5 block text-[10px] font-normal opacity-80">
+                {direction === "borrowed"
+                  ? "لا يُضاف لرصيدك الآن، ويُخصم فورًا عند السداد"
+                  : "لا يُخصم من رصيدك الآن، ويُضاف فورًا عند الاسترداد"}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAffectBalance(true)}
+              className={`cursor-pointer rounded-lg border px-3 py-2 text-start text-xs transition-colors ${
+                affectBalance
+                  ? "border-primary-500 bg-primary-50 font-semibold text-primary-800"
+                  : "border-background-200 bg-background-50 text-foreground-600"
+              }`}
+            >
+              <span className="block">حركة جديدة الآن</span>
+              <span className="mt-0.5 block text-[10px] font-normal opacity-80">
+                {direction === "borrowed"
+                  ? "يزيد رصيد حسابك الآن بالمبلغ المستلَف"
+                  : "يخصم المبلغ من حسابك الآن"}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {affectBalance ? (
+          <Field
+            label={direction === "lent" ? "الحساب الذي خرج منه المبلغ" : "الحساب الذي استلمت فيه المبلغ"}
+            hint={accounts[0] ? `الرصيد: ${formatMoney(balances[accountId] || 0)}` : undefined}
+          >
+            <Select value={accountId} onChange={(event) => setAccountId(event.target.value)}>
+              {accounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ) : null}
 
         <Field label="ملاحظات (اختياري)">
           <Textarea value={note} onChange={(event) => setNote(event.target.value.slice(0, 150))} placeholder="سبب الدين أو أي تفاصيل" />
