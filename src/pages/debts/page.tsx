@@ -214,7 +214,7 @@ export default function DebtsPage() {
 
       <p className="mt-4 rounded-xl bg-background-200/50 px-3 py-2.5 text-[11px] leading-5 text-foreground-600">
         <i className="ri-information-line me-1 align-middle" aria-hidden="true" />
-        ديونك لا تُحسب ضمن دخل الشهر أو مصروفاته، فقط تؤثر على رصيد الحساب وصافي أموالك، ولن يُحسب السداد مرتين أبدًا.
+        عند سداد دين عليك، يُخصم المبلغ من رصيد الحساب المختار ومن صافي الشهر (طالما خيار «احتساب ضمن مصروفات الشهر» مفعّلًا).
         {debts.length ? ` آخر حركة: ${relativeDay(debts[0].createdAt)}.` : ""}
       </p>
 

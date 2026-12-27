@@ -206,6 +206,7 @@ export function DebtPaymentModal({ open, onClose, debt }: DebtPaymentModalProps)
   const [amount, setAmount] = useState("");
   const [accountId, setAccountId] = useState(accounts[0]?.id || "");
   const [date, setDate] = useState(todayInput());
+  const [countAsExpense, setCountAsExpense] = useState(true);
   const [error, setError] = useState("");
 
   const remaining = debt ? debtRemaining(debt) : 0;
@@ -215,6 +216,7 @@ export function DebtPaymentModal({ open, onClose, debt }: DebtPaymentModalProps)
     setAmount(String(remaining));
     setAccountId(accounts[0]?.id || "");
     setDate(todayInput());
+    setCountAsExpense(true);
     setError("");
   }, [open, debt, remaining, accounts]);
 
@@ -230,7 +232,12 @@ export function DebtPaymentModal({ open, onClose, debt }: DebtPaymentModalProps)
       setError(`المبلغ أكبر من المتبقي (${formatMoney(remaining)}).`);
       return;
     }
-    const ok = payDebt(debt.id, { amount: value, accountId, date: dateToIso(date) });
+    const ok = payDebt(debt.id, {
+      amount: value,
+      accountId,
+      date: dateToIso(date),
+      countAsExpense: debt.direction === "borrowed" ? countAsExpense : false,
+    });
     if (!ok) {
       setError("تعذر تسجيل السداد، تأكد من البيانات وحاول مرة أخرى.");
       return;
@@ -273,6 +280,24 @@ export function DebtPaymentModal({ open, onClose, debt }: DebtPaymentModalProps)
             <Input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
           </Field>
         </div>
+        {debt.direction === "borrowed" ? (
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-background-200 bg-background-100/70 p-3 text-xs select-none">
+            <input
+              type="checkbox"
+              checked={countAsExpense}
+              onChange={(event) => setCountAsExpense(event.target.checked)}
+              className="mt-0.5 h-4 w-4 cursor-pointer accent-primary-600"
+            />
+            <span>
+              <span className="block font-semibold text-foreground-900">
+                احتساب السداد ضمن مصروفات الشهر
+              </span>
+              <span className="mt-0.5 block text-[11px] text-foreground-500">
+                يُخصم من رصيد الحساب ويظهر في مصروفات الشهر وصافي الدخل.
+              </span>
+            </span>
+          </label>
+        ) : null}
         <button
           type="button"
           onClick={() => setAmount(String(remaining))}

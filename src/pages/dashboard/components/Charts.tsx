@@ -12,6 +12,7 @@ import {
 } from "recharts";
 import type { Category } from "@/types";
 import { formatMoney } from "@/lib/format";
+import { DEBT_PAYMENT_CATEGORY_ID } from "@/lib/selectors";
 import EmptyState from "@/components/ui/EmptyState";
 
 interface ChartTooltipProps {
@@ -47,6 +48,9 @@ export function CategoryPieChart({
 }) {
   const data = Object.entries(byCategory)
     .map(([id, value]) => {
+      if (id === DEBT_PAYMENT_CATEGORY_ID) {
+        return { name: "سداد ديون", value, color: "#C94F5A" };
+      }
       const category = categories.find((item) => item.id === id);
       return {
         name: category?.name || "أخرى",

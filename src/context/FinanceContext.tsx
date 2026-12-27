@@ -69,6 +69,7 @@ interface DebtPaymentInput {
   amount: number;
   date: string;
   accountId: string;
+  countAsExpense?: boolean;
 }
 
 interface GoalInput {
@@ -586,42 +587,42 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const payDebt = useCallback((debtId: string, input: DebtPaymentInput) => {
-    let success = false;
-    setData((prev) => {
-      const debt = prev.debts.find((item) => item.id === debtId);
-      if (!debt || !input.accountId) return prev;
-      const paid = debt.payments.reduce((sum, payment) => sum + payment.amount, 0);
-      const remaining = Math.max(debt.amount - paid, 0);
-      const amount = Math.abs(input.amount);
-      if (!amount || amount > remaining + 0.001) return prev;
-      success = true;
-      const paymentId = uid("pay");
-      const payment = {
-        id: paymentId,
-        amount,
-        date: input.date || new Date().toISOString(),
-        accountId: input.accountId,
-      };
-      const transaction: Transaction = {
-        id: paymentId,
-        kind: debt.direction === "lent" ? "debt_in" : "debt_out",
-        amount,
-        title:
-          debt.direction === "lent" ? `استلام سداد من ${debt.person}` : `سداد دين لـ ${debt.person}`,
-        date: payment.date,
-        accountId: input.accountId,
-        refId: debtId,
-        createdAt: new Date().toISOString(),
-      };
-      return {
-        ...prev,
-        debts: prev.debts.map((item) =>
-          item.id === debtId ? { ...item, payments: [...item.payments, payment] } : item,
-        ),
-        transactions: [transaction, ...prev.transactions],
-      };
-    });
-    return success;
+    const currentDebt = dataRef.current.debts.find((item) => item.id === debtId);
+    if (!currentDebt || !input.accountId) return false;
+    const paid = currentDebt.payments.reduce((sum, payment) => sum + payment.amount, 0);
+    const remaining = Math.max(currentDebt.amount - paid, 0);
+    const amount = Math.abs(input.amount);
+    if (!amount || amount > remaining + 0.001) return false;
+
+    const paymentId = uid("pay");
+    const paymentDate = input.date || new Date().toISOString();
+    const isBorrowed = currentDebt.direction === "borrowed";
+    const payment = {
+      id: paymentId,
+      amount,
+      date: paymentDate,
+      accountId: input.accountId,
+    };
+    const transaction: Transaction = {
+      id: paymentId,
+      kind: isBorrowed ? "debt_out" : "debt_in",
+      amount,
+      title: isBorrowed ? `سداد دين لـ ${currentDebt.person}` : `استلام سداد من ${currentDebt.person}`,
+      date: paymentDate,
+      accountId: input.accountId,
+      refId: debtId,
+      countAsExpense: isBorrowed ? input.countAsExpense !== false : undefined,
+      createdAt: new Date().toISOString(),
+    };
+
+    setData((prev) => ({
+      ...prev,
+      debts: prev.debts.map((item) =>
+        item.id === debtId ? { ...item, payments: [...item.payments, payment] } : item,
+      ),
+      transactions: [transaction, ...prev.transactions],
+    }));
+    return true;
   }, []);
 
   const deleteDebt = useCallback((debtId: string) => {
@@ -653,59 +654,51 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const depositToGoal = useCallback((goalId: string, amount: number, accountId: string) => {
-    let success = false;
-    setData((prev) => {
-      const goal = prev.goals.find((item) => item.id === goalId);
-      const value = Math.abs(amount);
-      if (!goal || !value || !accountId) return prev;
-      success = true;
-      const transaction: Transaction = {
-        id: uid("tx"),
-        kind: "save",
-        amount: value,
-        title: `إيداع في هدف: ${goal.name}`,
-        date: new Date().toISOString(),
-        accountId,
-        refId: goalId,
-        createdAt: new Date().toISOString(),
-      };
-      return {
-        ...prev,
-        goals: prev.goals.map((item) =>
-          item.id === goalId ? { ...item, saved: item.saved + value } : item,
-        ),
-        transactions: [transaction, ...prev.transactions],
-      };
-    });
-    return success;
+    const goal = dataRef.current.goals.find((item) => item.id === goalId);
+    const value = Math.abs(amount);
+    if (!goal || !value || !accountId) return false;
+    const transaction: Transaction = {
+      id: uid("tx"),
+      kind: "save",
+      amount: value,
+      title: `إيداع في هدف: ${goal.name}`,
+      date: new Date().toISOString(),
+      accountId,
+      refId: goalId,
+      createdAt: new Date().toISOString(),
+    };
+    setData((prev) => ({
+      ...prev,
+      goals: prev.goals.map((item) =>
+        item.id === goalId ? { ...item, saved: item.saved + value } : item,
+      ),
+      transactions: [transaction, ...prev.transactions],
+    }));
+    return true;
   }, []);
 
   const withdrawFromGoal = useCallback((goalId: string, amount: number, accountId: string) => {
-    let success = false;
-    setData((prev) => {
-      const goal = prev.goals.find((item) => item.id === goalId);
-      const value = Math.abs(amount);
-      if (!goal || !value || !accountId || value > goal.saved + 0.001) return prev;
-      success = true;
-      const transaction: Transaction = {
-        id: uid("tx"),
-        kind: "save_out",
-        amount: value,
-        title: `سحب من هدف: ${goal.name}`,
-        date: new Date().toISOString(),
-        accountId,
-        refId: goalId,
-        createdAt: new Date().toISOString(),
-      };
-      return {
-        ...prev,
-        goals: prev.goals.map((item) =>
-          item.id === goalId ? { ...item, saved: Math.max(0, item.saved - value) } : item,
-        ),
-        transactions: [transaction, ...prev.transactions],
-      };
-    });
-    return success;
+    const goal = dataRef.current.goals.find((item) => item.id === goalId);
+    const value = Math.abs(amount);
+    if (!goal || !value || !accountId || value > goal.saved + 0.001) return false;
+    const transaction: Transaction = {
+      id: uid("tx"),
+      kind: "save_out",
+      amount: value,
+      title: `سحب من هدف: ${goal.name}`,
+      date: new Date().toISOString(),
+      accountId,
+      refId: goalId,
+      createdAt: new Date().toISOString(),
+    };
+    setData((prev) => ({
+      ...prev,
+      goals: prev.goals.map((item) =>
+        item.id === goalId ? { ...item, saved: Math.max(0, item.saved - value) } : item,
+      ),
+      transactions: [transaction, ...prev.transactions],
+    }));
+    return true;
   }, []);
 
   const deleteGoal = useCallback((goalId: string, refundAccountId?: string) => {
@@ -765,24 +758,20 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const triggerPreset = useCallback((id: string) => {
-    let ok = false;
-    setData((prev) => {
-      const preset = prev.presets.find((item) => item.id === id);
-      if (!preset) return prev;
-      ok = true;
-      const tx: Transaction = {
-        id: uid("tx"),
-        kind: preset.kind,
-        amount: preset.amount,
-        title: preset.title,
-        date: new Date().toISOString(),
-        accountId: preset.accountId,
-        categoryId: preset.categoryId,
-        createdAt: new Date().toISOString(),
-      };
-      return { ...prev, transactions: [tx, ...prev.transactions] };
-    });
-    return ok;
+    const preset = dataRef.current.presets.find((item) => item.id === id);
+    if (!preset) return false;
+    const tx: Transaction = {
+      id: uid("tx"),
+      kind: preset.kind,
+      amount: preset.amount,
+      title: preset.title,
+      date: new Date().toISOString(),
+      accountId: preset.accountId,
+      categoryId: preset.categoryId,
+      createdAt: new Date().toISOString(),
+    };
+    setData((prev) => ({ ...prev, transactions: [tx, ...prev.transactions] }));
+    return true;
   }, []);
 
   // --- Recurring & Subscriptions ---
@@ -820,39 +809,35 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logRecurringNow = useCallback((id: string) => {
-    let ok = false;
-    setData((prev) => {
-      const item = prev.recurring.find((entry) => entry.id === id);
-      if (!item) return prev;
-      ok = true;
-      const nowIso = new Date().toISOString();
-      const tx: Transaction = {
-        id: uid("tx"),
-        kind: item.kind,
-        amount: item.amount,
-        title: item.title,
-        date: nowIso,
-        accountId: item.accountId,
-        categoryId: item.categoryId,
-        note: item.note || "معاملة متكررة",
-        refId: item.id,
-        createdAt: nowIso,
-      };
-      return {
-        ...prev,
-        transactions: [tx, ...prev.transactions],
-        recurring: prev.recurring.map((entry) =>
-          entry.id === id
-            ? {
-                ...entry,
-                nextDueDate: advanceDateYmd(entry.nextDueDate, entry.cadence),
-                lastLoggedAt: nowIso,
-              }
-            : entry,
-        ),
-      };
-    });
-    return ok;
+    const item = dataRef.current.recurring.find((entry) => entry.id === id);
+    if (!item) return false;
+    const nowIso = new Date().toISOString();
+    const tx: Transaction = {
+      id: uid("tx"),
+      kind: item.kind,
+      amount: item.amount,
+      title: item.title,
+      date: nowIso,
+      accountId: item.accountId,
+      categoryId: item.categoryId,
+      note: item.note || "معاملة متكررة",
+      refId: item.id,
+      createdAt: nowIso,
+    };
+    setData((prev) => ({
+      ...prev,
+      transactions: [tx, ...prev.transactions],
+      recurring: prev.recurring.map((entry) =>
+        entry.id === id
+          ? {
+              ...entry,
+              nextDueDate: advanceDateYmd(entry.nextDueDate, entry.cadence),
+              lastLoggedAt: nowIso,
+            }
+          : entry,
+      ),
+    }));
+    return true;
   }, []);
 
   const deleteRecurring = useCallback((id: string) => {
@@ -890,40 +875,36 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const payInstallmentNext = useCallback((id: string) => {
-    let ok = false;
-    setData((prev) => {
-      const item = prev.installments.find((entry) => entry.id === id);
-      if (!item || item.paidCount >= item.totalCount) return prev;
-      ok = true;
-      const nextIndex = item.paidCount + 1;
-      const nowIso = new Date().toISOString();
-      const tx: Transaction = {
-        id: uid("tx"),
-        kind: "expense",
-        amount: item.installmentAmount,
-        title: `قسط ${item.title} (${nextIndex}/${item.totalCount})`,
-        date: nowIso,
-        accountId: item.accountId,
-        categoryId: item.categoryId,
-        note: item.provider ? `الجهة: ${item.provider}` : item.note,
-        refId: item.id,
-        createdAt: nowIso,
-      };
-      return {
-        ...prev,
-        transactions: [tx, ...prev.transactions],
-        installments: prev.installments.map((entry) =>
-          entry.id === id
-            ? {
-                ...entry,
-                paidCount: nextIndex,
-                nextDueDate: advanceDateYmd(entry.nextDueDate, "monthly"),
-              }
-            : entry,
-        ),
-      };
-    });
-    return ok;
+    const item = dataRef.current.installments.find((entry) => entry.id === id);
+    if (!item || item.paidCount >= item.totalCount) return false;
+    const nextIndex = item.paidCount + 1;
+    const nowIso = new Date().toISOString();
+    const tx: Transaction = {
+      id: uid("tx"),
+      kind: "expense",
+      amount: item.installmentAmount,
+      title: `قسط ${item.title} (${nextIndex}/${item.totalCount})`,
+      date: nowIso,
+      accountId: item.accountId,
+      categoryId: item.categoryId,
+      note: item.provider ? `الجهة: ${item.provider}` : item.note,
+      refId: item.id,
+      createdAt: nowIso,
+    };
+    setData((prev) => ({
+      ...prev,
+      transactions: [tx, ...prev.transactions],
+      installments: prev.installments.map((entry) =>
+        entry.id === id
+          ? {
+              ...entry,
+              paidCount: nextIndex,
+              nextDueDate: advanceDateYmd(entry.nextDueDate, "monthly"),
+            }
+          : entry,
+      ),
+    }));
+    return true;
   }, []);
 
   const deleteInstallment = useCallback((id: string) => {

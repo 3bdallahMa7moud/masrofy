@@ -82,6 +82,7 @@ function normalizeTransactions(raw: unknown): Transaction[] {
         categoryId: item.categoryId ? str(item.categoryId) : undefined,
         note: item.note ? str(item.note) : undefined,
         refId: item.refId ? str(item.refId) : undefined,
+        countAsExpense: typeof item.countAsExpense === "boolean" ? item.countAsExpense : undefined,
         createdAt: str(item.createdAt) || str(item.date) || new Date().toISOString(),
       };
     })

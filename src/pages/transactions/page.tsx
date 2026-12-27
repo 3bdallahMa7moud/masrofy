@@ -10,6 +10,7 @@ import EmptyState from "@/components/ui/EmptyState";
 import { Field, Input, Select } from "@/components/ui/Field";
 import TransactionRow from "@/components/transaction/TransactionRow";
 import { formatMoney, monthKeyOf } from "@/lib/format";
+import { isExpenseLike } from "@/lib/selectors";
 import { downloadFile, transactionsToCsv } from "@/lib/csv";
 
 type SortKey = "newest" | "oldest" | "amount-desc" | "amount-asc";
@@ -66,7 +67,7 @@ export default function TransactionsPage() {
     let expense = 0;
     filtered.forEach((tx) => {
       if (tx.kind === "income") income += tx.amount;
-      if (tx.kind === "expense") expense += tx.amount;
+      if (isExpenseLike(tx)) expense += tx.amount;
     });
     return { income, expense };
   }, [filtered]);

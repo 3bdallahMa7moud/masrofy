@@ -75,21 +75,21 @@ export default function Dashboard() {
             <p className="mt-2 font-heading text-3xl font-semibold tabular-nums md:text-4xl">{formatMoney(netWorth)}</p>
             <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-[11px]">
               <span className="text-background-50/85">
-                في الحسابات: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(accountsTotal, { compact: true })}</strong>
+                في الحسابات: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(accountsTotal)}</strong>
               </span>
               <span className="text-background-50/85">
-                مدخرات: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(goalsTotalValue, { compact: true })}</strong>
+                مدخرات: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(goalsTotalValue)}</strong>
               </span>
               {assetsTotalValue > 0 ? (
                 <span className="text-background-50/85">
-                  ذهب وعملات: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(assetsTotalValue, { compact: true })}</strong>
+                  ذهب وعملات: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(assetsTotalValue)}</strong>
                 </span>
               ) : null}
               <span className="text-background-50/85">
-                لي عند الآخرين: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(debts.lentOutstanding, { compact: true })}</strong>
+                لي عند الآخرين: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(debts.lentOutstanding)}</strong>
               </span>
               <span className="text-background-50/85">
-                عليّ للآخرين: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(debts.borrowedOutstanding, { compact: true })}</strong>
+                عليّ للآخرين: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(debts.borrowedOutstanding)}</strong>
               </span>
             </div>
           </div>

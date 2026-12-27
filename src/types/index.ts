@@ -45,6 +45,7 @@ export interface Transaction {
   categoryId?: string;
   note?: string;
   refId?: string;
+  countAsExpense?: boolean;
   createdAt: string;
 }
 

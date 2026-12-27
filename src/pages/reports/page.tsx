@@ -17,7 +17,13 @@ import MonthNav from "@/components/ui/MonthNav";
 import EmptyState from "@/components/ui/EmptyState";
 import Progress from "@/components/ui/Progress";
 import { addMonths, currentMonthKey, formatMoney, monthLabel, monthLabelShort, percentChange } from "@/lib/format";
-import { monthStats, monthlySeries, monthTransactions } from "@/lib/selectors";
+import {
+  DEBT_PAYMENT_CATEGORY_ID,
+  isExpenseLike,
+  monthStats,
+  monthlySeries,
+  monthTransactions,
+} from "@/lib/selectors";
 import { downloadFile, transactionsToCsv } from "@/lib/csv";
 
 function ReportTooltip({ active, payload, label }: { active?: boolean; payload?: { name?: string; value?: number; color?: string }[]; label?: string }) {
@@ -56,14 +62,15 @@ export default function ReportsPage() {
     let year = 0;
     let yearIncome = 0;
     transactions.forEach((tx) => {
-      if (tx.kind !== "expense" && tx.kind !== "income") return;
+      const expenseLike = isExpenseLike(tx);
+      if (!expenseLike && tx.kind !== "income") return;
       const time = new Date(tx.date).getTime();
       const inYear = new Date(tx.date).getFullYear().toString() === yearPrefix;
       if (inYear) {
-        if (tx.kind === "expense") year += tx.amount;
+        if (expenseLike) year += tx.amount;
         else yearIncome += tx.amount;
       }
-      if (tx.kind !== "expense") return;
+      if (!expenseLike) return;
       if (time >= startOfDay) today += tx.amount;
       if (time >= weekStart) week += tx.amount;
     });
@@ -74,6 +81,9 @@ export default function ReportsPage() {
     () =>
       Object.entries(stats.byCategory)
         .map(([id, value]) => {
+          if (id === DEBT_PAYMENT_CATEGORY_ID) {
+            return { id, name: "سداد ديون", color: "#C94F5A", value };
+          }
           const category = categories.find((item) => item.id === id);
           return { id, name: category?.name || "أخرى", color: category?.color || "#8A8F98", value };
         })
@@ -82,7 +92,7 @@ export default function ReportsPage() {
   );
 
   const largest = useMemo(
-    () => monthList.filter((tx) => tx.kind === "expense").sort((a, b) => b.amount - a.amount).slice(0, 5),
+    () => monthList.filter((tx) => isExpenseLike(tx)).sort((a, b) => b.amount - a.amount).slice(0, 5),
     [monthList],
   );
 
@@ -95,7 +105,7 @@ export default function ReportsPage() {
     downloadFile(`masrofy-report-${month}.csv`, csv, "text/csv;charset=utf-8;");
   };
 
-  const hasAnyExpense = monthList.some((tx) => tx.kind === "expense");
+  const hasAnyExpense = monthList.some((tx) => isExpenseLike(tx));
 
   return (
     <>

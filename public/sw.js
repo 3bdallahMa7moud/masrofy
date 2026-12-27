@@ -1,4 +1,4 @@
-const CACHE_NAME = "masrofy-cache-v2";
+const CACHE_NAME = "masrofy-cache-v3";
 const SHELL_ASSETS = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {

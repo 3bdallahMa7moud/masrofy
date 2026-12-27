@@ -6,6 +6,12 @@ export interface AccountEffect {
   delta: number;
 }
 
+export const DEBT_PAYMENT_CATEGORY_ID = "__debt_payment__";
+
+export function isExpenseLike(tx: Transaction): boolean {
+  return tx.kind === "expense" || (tx.kind === "debt_out" && tx.countAsExpense !== false);
+}
+
 export function txEffects(tx: Transaction): AccountEffect[] {
   const amount = Math.abs(tx.amount);
   switch (tx.kind) {
@@ -80,10 +86,10 @@ export function monthStats(transactions: Transaction[], month: string): MonthSta
       income += tx.amount;
       incomeCount += 1;
     }
-    if (tx.kind === "expense") {
+    if (isExpenseLike(tx)) {
       expense += tx.amount;
       expenseCount += 1;
-      const key = tx.categoryId || "other";
+      const key = tx.kind === "debt_out" ? DEBT_PAYMENT_CATEGORY_ID : tx.categoryId || "other";
       byCategory[key] = (byCategory[key] || 0) + tx.amount;
       const day = new Date(tx.date).getDate();
       if (byDay[day - 1] !== undefined) byDay[day - 1] += tx.amount;
