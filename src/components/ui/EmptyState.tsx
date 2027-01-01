@@ -11,11 +11,11 @@ interface EmptyStateProps {
 export default function EmptyState({ icon, title, description, action, compact }: EmptyStateProps) {
   return (
     <div
-      className={`flex flex-col items-center justify-center rounded-2xl border border-dashed border-background-300 bg-background-100/60 text-center ${
+      className={`empty-state flex flex-col items-center justify-center rounded-2xl text-center ${
         compact ? "px-4 py-8" : "px-6 py-12"
       }`}
     >
-      <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-background-200 text-foreground-500">
+      <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-50 text-primary-600">
         <i className={`${icon} text-2xl`} aria-hidden="true" />
       </span>
       <p className="font-heading text-sm font-semibold text-foreground-900">{title}</p>

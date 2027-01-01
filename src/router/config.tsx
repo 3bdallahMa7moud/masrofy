@@ -1,16 +1,18 @@
+import { lazy } from "react";
 import type { RouteObject } from "react-router-dom";
 import NotFound from "../pages/NotFound";
 import AppShell from "@/components/layout/AppShell";
-import Dashboard from "@/pages/dashboard/page";
-import TransactionsPage from "@/pages/transactions/page";
-import AccountsPage from "@/pages/accounts/page";
-import BudgetsPage from "@/pages/budgets/page";
-import DebtsPage from "@/pages/debts/page";
-import GoalsPage from "@/pages/goals/page";
-import RecurringPage from "@/pages/recurring/page";
-import WealthPage from "@/pages/wealth/page";
-import ReportsPage from "@/pages/reports/page";
-import SettingsPage from "@/pages/settings/page";
+const Dashboard = lazy(() => import("@/pages/dashboard/page"));
+const TransactionsPage = lazy(() => import("@/pages/transactions/page"));
+const AccountsPage = lazy(() => import("@/pages/accounts/page"));
+const BudgetsPage = lazy(() => import("@/pages/budgets/page"));
+const DebtsPage = lazy(() => import("@/pages/debts/page"));
+const GoalsPage = lazy(() => import("@/pages/goals/page"));
+const RecurringPage = lazy(() => import("@/pages/recurring/page"));
+const WealthPage = lazy(() => import("@/pages/wealth/page"));
+const CashflowPage = lazy(() => import("@/pages/cashflow/page"));
+const ReportsPage = lazy(() => import("@/pages/reports/page"));
+const SettingsPage = lazy(() => import("@/pages/settings/page"));
 
 const routes: RouteObject[] = [
   {
@@ -18,6 +20,7 @@ const routes: RouteObject[] = [
     element: <AppShell />,
     children: [
       { index: true, element: <Dashboard /> },
+      { path: "cashflow", element: <CashflowPage /> },
       { path: "transactions", element: <TransactionsPage /> },
       { path: "accounts", element: <AccountsPage /> },
       { path: "budgets", element: <BudgetsPage /> },

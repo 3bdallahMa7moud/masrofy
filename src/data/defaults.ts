@@ -32,10 +32,14 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: "other", name: "أخرى", icon: "ri-more-2-line", color: "#8A8F98", isDefault: true },
 ];
 
+export function isWallet(type?: AccountType) {
+  return type === "wallet" || type === "vodafone";
+}
+
 export const ACCOUNT_TYPES: { value: AccountType; label: string; icon: string; color: string }[] = [
   { value: "cash", label: "كاش ورقي", icon: "ri-money-dollar-box-line", color: "#2F7E6A" },
   { value: "instapay", label: "إنستا باي", icon: "ri-exchange-dollar-line", color: "#5C7CFA" },
-  { value: "wallet", label: "محفظة كاش", icon: "ri-smartphone-line", color: "#D2604B" },
+  { value: "wallet", label: "محفظة", icon: "ri-wallet-line", color: "#D2604B" },
   { value: "vodafone", label: "فودافون كاش", icon: "ri-smartphone-line", color: "#C94F5A" },
   { value: "bank", label: "حساب بنكي", icon: "ri-bank-line", color: "#3B82C4" },
   { value: "custom", label: "حساب مخصص", icon: "ri-shield-star-line", color: "#7C5CD6" },

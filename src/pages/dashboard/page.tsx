@@ -1,322 +1,337 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useFinance } from "@/context/FinanceContext";
 import { useQuickAdd } from "@/components/transaction/QuickAddProvider";
-import { PageHeader, StatCard } from "@/components/ui/StatCard";
+import { PageTools } from "@/components/ui/StatCard";
 import MonthNav from "@/components/ui/MonthNav";
 import Button from "@/components/ui/Button";
-import Card, { CardHeader } from "@/components/ui/Card";
+import Card from "@/components/ui/Card";
+import Modal from "@/components/ui/Modal";
 import EmptyState from "@/components/ui/EmptyState";
+import BackupReminder from "@/components/layout/BackupReminder";
 import Progress from "@/components/ui/Progress";
+import Search from "@/components/layout/Search";
 import TransactionRow from "@/components/transaction/TransactionRow";
-import { CategoryPieChart, DailyExpenseChart } from "@/pages/dashboard/components/Charts";
-import QuickPresetsCard from "@/pages/dashboard/components/QuickPresetsCard";
+import { CategoryPieChart, DailyExpenseChart } from "./components/Charts";
+import { useDashboardLayout } from "./components/LayoutPicker";
+import QuickPresetsCard from "./components/QuickPresetsCard";
+import { validMonth, addMonths, currentMonthKey, formatMoney, formatNumber, monthLabel, percentChange } from "@/lib/format";
 import {
-  addMonths,
-  currentMonthKey,
-  dailyAverageLabel,
-  formatMoney,
-  monthLabel,
-  percentChange,
-} from "@/lib/format";
-import {
-  assetsTotals,
-  dailyAverage,
-  debtsTotals,
-  goalsTotal,
-  installmentsSummary,
-  monthStats,
-  monthTransactions,
-  recurringMonthlyTotals,
+  assetsTotals, daysElapsedInMonth, debtRemaining, debtsTotals, gam3eyasNetBalance, goalsTotal,
+  installmentsSummary, monthTransactions, recurringMonthlyTotals,
 } from "@/lib/selectors";
+import {
+  computeLocalInsights,
+  computeNetWorthSeries,
+  computeSafeToSpend,
+  computeUpcomingObligations,
+  cycleStats,
+  formatDisplayUnit,
+} from "@/lib/insights";
+import "./dashboard.css";
+
+function Money({ value }: { value: number }) {
+  return <span className="amount tabular-nums"><bdi dir="ltr">{formatNumber(value)}</bdi> <small>ج.م</small></span>;
+}
+
+function WorthSparkline({ values }: { values: number[] }) {
+  if (values.length < 2) return null;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = Math.max(max - min, 1);
+  const W = 280;
+  const H = 74;
+  const pts = values.map((v, i) => {
+    const x = (i / (values.length - 1)) * W;
+    const y = H - 8 - ((v - min) / span) * (H - 18);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const line = `M ${pts.join(" L ")}`;
+  const area = `${line} L ${W},${H} L 0,${H} Z`;
+  return (
+    <svg className="worth-sparkline" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="worthSpGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#8ce7c6" stopOpacity="0.48" />
+          <stop offset="100%" stopColor="#8ce7c6" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path d={area} fill="url(#worthSpGrad)" />
+      <path d={line} fill="none" stroke="#bdf3dd" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function BalancePanel({ month }: { month: string }) {
+  const { data, balances, netWorth, accounts } = useFinance();
+  const { openQuickAdd } = useQuickAdd();
+  const [show, setShow] = useState(false);
+  const debts = debtsTotals(data.debts);
+  const safe = useMemo(() => computeSafeToSpend(data, balances, month), [data, balances, month]);
+  const sparkValues = useMemo(() => computeNetWorthSeries(data, 6).map((p) => p.value), [data]);
+  const unit = data.settings.displayUnit || "EGP";
+
+  const breakdown = [
+    ["الحسابات", Object.values(balances).reduce((a, b) => a + b, 0), "/accounts", "ri-wallet-3-line"],
+    ["مدخرات الأهداف", goalsTotal(data.goals), "/goals", "ri-flag-2-line"],
+    ["الذهب والعملات", assetsTotals(data.assets).value, "/wealth", "ri-coins-line"],
+    ["صافي الجمعيات", gam3eyasNetBalance(data.gam3eyas), "/wealth?tab=gam3eya", "ri-donut-chart-line"],
+    ["ديون لي", debts.lentOutstanding, "/debts", "ri-arrow-left-down-line"],
+    ["ديون عليّ", -debts.borrowedOutstanding, "/debts", "ri-arrow-right-up-line"],
+  ] as const;
+
+  return <section className="dash-pair overview" aria-label="الأرصدة الحالية">
+    <div className="worth-card">
+      <WorthSparkline values={sparkValues} />
+      <div className="worth-head">صافي أموالي الآن
+        <button onClick={() => setShow(true)} aria-label="تفاصيل صافي الأموال" title="تفاصيل صافي الأموال"><i aria-hidden="true" className="ri-information-line"/></button>
+      </div>
+      <Money value={netWorth}/>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={`safe-pill tabular-nums ${safe.dailySafe < 0 ? "warn" : ""}`} title="المتبقي الآمن مقسوماً على الأيام المتبقية في الدورة">
+          <i aria-hidden="true" className={safe.dailySafe < 0 ? "ri-alert-line" : "ri-shield-check-line"} />
+          {safe.dailySafe < 0
+            ? `تجاوزت الحد الآمن (${formatMoney(Math.abs(Math.round(safe.dailySafe)))}/يوم)`
+            : `صافي الصرف اليومي الآمن: ${formatMoney(Math.round(safe.dailySafe))}`}
+        </span>
+        {unit !== "EGP" && (
+          <span className="safe-pill tabular-nums">
+            ≈ {formatDisplayUnit(netWorth, unit, data.assets)}
+          </span>
+        )}
+      </div>
+      <button className="worth-link mt-1.5" onClick={() => setShow(true)}>تفاصيل الرصيد <i aria-hidden="true" className="ri-arrow-left-s-line"/></button>
+      <div className="worth-actions">
+        <button onClick={() => openQuickAdd("expense")}><i aria-hidden="true" className="ri-add-line"/>إضافة مصروف</button>
+        <button onClick={() => openQuickAdd("income")}><i aria-hidden="true" className="ri-arrow-left-down-line"/>إضافة دخل</button>
+        <button onClick={() => openQuickAdd("transfer")}><i aria-hidden="true" className="ri-arrow-left-right-line"/>تحويل</button>
+      </div>
+    </div>
+
+    <Card className="account-list">
+      <div className="dash-title">
+        <h2>حساباتي والمحافظ</h2>
+        <Link className="dash-link" to="/accounts">عرض الكل<i aria-hidden="true" className="ri-arrow-left-s-line"/></Link>
+      </div>
+      <div className="mini-deck">
+        {accounts.slice(0, 4).map((a) => (
+          <Link
+            key={a.id}
+            to={"/transactions?account=" + encodeURIComponent(a.id)}
+            className="mini-card"
+            style={{ "--wallet": a.color } as React.CSSProperties}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <i className={`${a.icon} text-lg text-white/90`} aria-hidden="true" />
+              <span className="wallet-card-chip !h-3.5 !w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <p className="truncate text-[11.5px] font-medium text-white/80">{a.name}</p>
+              <Money value={balances[a.id] || 0} />
+            </div>
+          </Link>
+        ))}
+      </div>
+      {accounts.length > 4 && (
+        <Link to="/accounts" className="mt-1 text-center text-xs font-medium text-primary-700 hover:underline">
+          +{accounts.length - 4} حسابات أخرى
+        </Link>
+      )}
+    </Card>
+
+    <Modal open={show} onClose={() => setShow(false)} title="تفاصيل صافي الأموال"
+      description="الأرصدة الحالية والمدخرات والأصول والجمعيات، مضافًا إليها ما لك ومخصومًا منها ما عليك من ديون.">
+      {breakdown.map(([label, value, to, icon]) => <Link className="account-line" key={label} to={to}>
+        <span className="ledger-icon text-primary-600 bg-primary-50"><i aria-hidden="true" className={icon}/></span>
+        <span className="flex-1">{label}</span><Money value={value}/>
+      </Link>)}
+      <div className="mt-3 flex justify-between rounded-xl bg-primary-50 p-4 font-semibold text-primary-700">الصافي<Money value={netWorth}/></div>
+    </Modal>
+  </section>;
+}
+
+function Metric({ title, value, icon, tone, hint }: {
+  title: string; value: number; icon: string; tone: string; hint: string;
+}) {
+  return <Card className={"month-metric " + tone}>
+    <div><span className="ledger-icon"><i aria-hidden="true" className={icon}/></span>{title}</div>
+    <Money value={value}/>
+    <p>{hint}</p>
+  </Card>;
+}
+
+function BudgetPanel({ month, expense }: { month: string; expense: number }) {
+  const { data } = useFinance();
+  const limit = data.budgets[month]?.total;
+  const path = "/budgets?month=" + month;
+  return <Card>
+    <div className="dash-title">
+      <h2>ميزانية الشهر</h2>
+      <Link className="dash-link" to={path}>{limit ? "إدارة" : "تحديد الميزانية"}<i aria-hidden="true" className="ri-arrow-left-s-line"/></Link>
+    </div>
+    {limit ? <div className="budget-insight tabular-nums">
+      <div><span><Money value={expense}/> من {formatMoney(limit)}</span><strong>{Math.round(100 * expense / limit)}%</strong></div>
+      <Progress value={expense} max={limit} color={expense > limit ? "#cf5543" : expense > limit * .8 ? "#d4933e" : "var(--chart-green)"} heightClassName="h-2.5"/>
+      <p className={expense > limit ? "text-expense" : ""}>
+        {expense > limit ? "تجاوزت الميزانية بمقدار " : "المتبقي من الميزانية "}{formatMoney(Math.abs(expense - limit))}
+      </p>
+    </div> : <p className="mt-4 text-sm text-foreground-500">لم تحدد ميزانية لشهر {monthLabel(month)}.</p>}
+  </Card>;
+}
 
 export default function Dashboard() {
-  const { data, accounts, categories, transactions, balances, netWorth } = useFinance();
+  const { data, accounts, categories, transactions } = useFinance();
   const { openQuickAdd } = useQuickAdd();
-  const [month, setMonth] = useState(currentMonthKey());
+  const [params, setParams] = useSearchParams();
+  const selected = params.get("month") || "";
+  const month = validMonth(selected) ? selected : currentMonthKey();
+  const setMonth = (value: string) => setParams(value === currentMonthKey() ? {} : { month: value }, { replace: true });
+  const { sections, picker, warning } = useDashboardLayout();
+  const cycleStartDay = data.settings.cycleStartDay || 1;
+  const stats = useMemo(() => cycleStats(transactions, month, cycleStartDay), [transactions, month, cycleStartDay]);
+  const prev = useMemo(() => cycleStats(transactions, addMonths(month, -1), cycleStartDay), [transactions, month, cycleStartDay]);
+  const days = stats.cycle.isCustom ? stats.cycle.daysElapsed : daysElapsedInMonth(month);
+  const change = percentChange(stats.expense, prev.expense);
+  const due = recurringMonthlyTotals(data.recurring).dueCount;
+  const plans = installmentsSummary(data.installments);
+  const insights = useMemo(() => computeLocalInsights(data, month), [data, month]);
+  const obligations = useMemo(() => computeUpcomingObligations(data, 10), [data]);
+  const budgetTotal = data.budgets[month]?.total;
 
-  const stats = useMemo(() => monthStats(transactions, month), [transactions, month]);
-  const prevStats = useMemo(() => monthStats(transactions, addMonths(month, -1)), [transactions, month]);
-  const average = useMemo(() => dailyAverage(transactions, month), [transactions, month]);
-  const expenseChange = percentChange(stats.expense, prevStats.expense);
-  const accountsTotal = useMemo(
-    () => Object.values(balances).reduce((sum, value) => sum + value, 0),
-    [balances],
-  );
-  const debts = useMemo(() => debtsTotals(data.debts), [data.debts]);
-  const goalsTotalValue = useMemo(() => goalsTotal(data.goals), [data.goals]);
-  const assetsTotalValue = useMemo(() => assetsTotals(data.assets).value, [data.assets]);
-  const recurringSummary = useMemo(() => recurringMonthlyTotals(data.recurring), [data.recurring]);
-  const instSummary = useMemo(() => installmentsSummary(data.installments), [data.installments]);
-  const budget = data.budgets[month];
-  const monthList = useMemo(() => monthTransactions(transactions, month), [transactions, month]);
-  const recent = useMemo(
-    () => [...transactions].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 6),
-    [transactions],
-  );
-  const isDark = data.settings.theme === "dark";
-  const accountName = (id?: string) => accounts.find((account) => account.id === id)?.name;
+  // Compact user-tracked Gold/FX reference pills
+  const tickerAssets = useMemo(() => {
+    const picked = new Map<string, { label: string; price: number; icon: string }>();
+    for (const a of data.assets) {
+      if (a.currentPricePerUnit <= 0) continue;
+      if (a.kind === "gold_21" && !picked.has("g21")) picked.set("g21", { label: "ذهب 21", price: a.currentPricePerUnit, icon: "ri-coins-line" });
+      if (a.kind === "gold_24" && !picked.has("g24")) picked.set("g24", { label: "ذهب 24", price: a.currentPricePerUnit, icon: "ri-vip-diamond-line" });
+      if (a.kind === "usd" && !picked.has("usd")) picked.set("usd", { label: "USD", price: a.currentPricePerUnit, icon: "ri-money-dollar-circle-line" });
+      if (a.kind === "eur" && !picked.has("eur")) picked.set("eur", { label: "EUR", price: a.currentPricePerUnit, icon: "ri-money-euro-circle-line" });
+    }
+    return Array.from(picked.values());
+  }, [data.assets]);
 
-  return (
-    <>
-      <PageHeader
-        title="لوحة التحكم"
-        subtitle={`نظرة شاملة على أموالك في ${monthLabel(month)}`}
-        actions={<MonthNav month={month} onChange={setMonth} />}
-      />
+  const recent = useMemo(() => (stats.cycle.isCustom ? stats.list : monthTransactions(transactions, month))
+    .slice().sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).slice(0, 6), [stats.cycle.isCustom, stats.list, transactions, month]);
+  const sinceLastMonth = change === null ? "لا توجد مقارنة سابقة" : change === 0 ? "مثل الشهر السابق"
+    : (change > 0 ? "زيادة " : "انخفاض ") + formatNumber(Math.abs(change), 1) + "% عن الشهر السابق";
 
-      <section className="mb-4 overflow-hidden rounded-3xl bg-primary-600 p-5 text-background-50 shadow-card md:p-6">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0">
-            <p className="flex items-center gap-1.5 text-xs text-background-50/80">
-              <i className="ri-wallet-3-line text-sm" aria-hidden="true" />
-              إجمالي الأموال التي أمتلكها
-            </p>
-            <p className="mt-2 font-heading text-3xl font-semibold tabular-nums md:text-4xl">{formatMoney(netWorth)}</p>
-            <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-[11px]">
-              <span className="text-background-50/85">
-                في الحسابات: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(accountsTotal)}</strong>
-              </span>
-              <span className="text-background-50/85">
-                مدخرات: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(goalsTotalValue)}</strong>
-              </span>
-              {assetsTotalValue > 0 ? (
-                <span className="text-background-50/85">
-                  ذهب وعملات: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(assetsTotalValue)}</strong>
+  const panels = {
+    summary: <section className="metric-grid" aria-label={"ملخص " + monthLabel(month)}>
+      <Metric title="دخل الشهر" value={stats.income} icon="ri-arrow-left-down-line" tone="inflow" hint={stats.incomeCount === 1 ? "معاملة دخل واحدة" : stats.incomeCount + " معاملة دخل"}/>
+      <Metric title="مصروفات الشهر" value={stats.expense} icon="ri-arrow-right-up-line" tone="outflow" hint={stats.expenseCount === 1 ? "معاملة مصروف واحدة" : stats.expenseCount + " معاملة مصروف"}/>
+      <Metric title="صافي الدخل" value={stats.net} icon="ri-wallet-3-line" tone="net" hint={stats.net < 0 ? "عجز بعد المصروفات" : "الدخل بعد المصروفات"}/>
+      <Metric title="المتوسط اليومي" value={days ? stats.expense / days : 0} icon="ri-calendar-check-line" tone="average" hint={days ? "خلال " + days + " يوم" : "لم يبدأ الشهر بعد"}/>
+    </section>,
+    charts: <section className="dash-pair charts-row" aria-label="تحليل المصروفات">
+      <Card className="trend-panel">
+        <DailyExpenseChart byDay={stats.byDay} previous={prev.byDay} month={month} budgetTotal={budgetTotal}/>
+        <div className="plot-footer tabular-nums"><i aria-hidden="true" className="ri-line-chart-line"/>إجمالي المصروفات · {sinceLastMonth}</div>
+      </Card>
+      <Card className="categories-panel"><CategoryPieChart byCategory={stats.byCategory} categories={categories}/></Card>
+    </section>,
+    activity: <section className="dash-pair">
+      <Card>
+        <div className="dash-title">
+          <h2>آخر المعاملات <span className="count">{stats.count}</span></h2>
+          <Link className="dash-link" to={"/transactions?month=" + month}>عرض الكل<i aria-hidden="true" className="ri-arrow-left-s-line"/></Link>
+        </div>
+        {recent.length ? <div className="recent-list">
+          {recent.map(tx => <Link key={tx.id} to={"/transactions?tx=" + encodeURIComponent(tx.id)}>
+            <TransactionRow transaction={tx} categories={categories} accountName={accounts.find(a => a.id === tx.accountId)?.name}/>
+          </Link>)}
+        </div> : <EmptyState icon="ri-receipt-line" title="لا توجد معاملات في هذا الشهر" compact
+          action={<Button icon="ri-add-line" onClick={() => openQuickAdd("expense")}>إضافة معاملة</Button>}/>}
+      </Card>
+      <div className="activity-stack">
+        <BudgetPanel month={month} expense={stats.expense}/>
+        <Card>
+          <div className="dash-title"><h2>نظرة سريعة</h2><Link className="dash-link" to={"/reports?month=" + month}>التقارير<i aria-hidden="true" className="ri-arrow-left-s-line"/></Link></div>
+          <div className="details-list">
+            <Link to="/transactions">كل المعاملات <strong>{transactions.length}</strong></Link>
+            <Link to={"/cashflow?month=" + month}>توقعات ٩٠ يوم وSankey <i className="ri-arrow-left-line text-primary-600" aria-hidden="true" /></Link>
+            <div>أكبر مصروف للشهر <strong className="tabular-nums">{stats.largestExpense ? formatMoney(stats.largestExpense.amount) : "—"}</strong></div>
+            <Link to="/goals">أهداف الادخار <strong>{data.goals.length}</strong></Link>
+            <Link to="/debts">ديون قائمة <strong>{data.debts.filter(d => debtRemaining(d) > 0).length}</strong></Link>
+            {plans.activeCount > 0 && <Link to="/wealth">الأقساط المتبقية <strong className="tabular-nums">{formatMoney(plans.remainingTotal)}</strong></Link>}
+            <div>صافي الشهر <Money value={stats.net}/></div>
+          </div>
+        </Card>
+      </div>
+    </section>,
+    presets: <QuickPresetsCard/>,
+  };
+
+  return <div className="dashboard">
+    <header className="page-heading">
+      <div>
+        <h1>لوحة التحكم</h1>
+        <p>{new Intl.DateTimeFormat("ar-EG-u-nu-latn", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date())}</p>
+      </div>
+      <div className="page-actions">
+        <Search triggerVariant="omnibar" />
+        <MonthNav month={month} onChange={setMonth}/>
+        {picker}
+        <PageTools/>
+      </div>
+    </header>
+    {warning && <p role="status">تعذّر حفظ ترتيب اللوحة. سيظل الترتيب متاحًا حتى إغلاق الصفحة.</p>}
+    <BalancePanel month={month}/>
+    <div className="dashboard-content">
+      <BackupReminder/>
+      {tickerAssets.length > 0 && (
+        <div className="ticker-strip" aria-label="أسعار الذهب والعملات المسجلة">
+          {tickerAssets.map((t) => (
+            <Link key={t.label} to="/wealth" className="ticker-pill">
+              <i className={t.icon} aria-hidden="true" />
+              <span>{t.label}</span>
+              <strong className="tabular-nums">{formatMoney(t.price)}</strong>
+            </Link>
+          ))}
+        </div>
+      )}
+      {insights.length > 0 && (
+        <section className="insights-row" aria-label="تنبيهات ذكية">
+          {insights.map((ins) => (
+            <Link key={ins.id} to={ins.to || "/cashflow"} className={`insight-chip ${ins.tone}`}>
+              <span className="ledger-icon"><i className={ins.icon} aria-hidden="true" /></span>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-foreground-950">{ins.title}</p>
+                <p className="mt-0.5 text-[11.5px] leading-5 text-foreground-500">{ins.detail}</p>
+              </div>
+            </Link>
+          ))}
+        </section>
+      )}
+      {due > 0 && <Link className="due-notice" to="/recurring">
+        <i aria-hidden="true" className="ri-repeat-2-line"/><span>معاملات متكررة حان موعدها ({due})</span>
+        <b>مراجعة وتسجيل</b><i aria-hidden="true" className="ri-arrow-left-line"/>
+      </Link>}
+      {obligations.length > 0 && (
+        <Card>
+          <div className="dash-title mb-2.5">
+            <h2>الالتزامات القادمة <span className="count">{obligations.length}</span></h2>
+            <Link className="dash-link" to="/cashflow">التقويم المالي<i aria-hidden="true" className="ri-arrow-left-s-line"/></Link>
+          </div>
+          <div className="obligations-rail">
+            {obligations.map((o) => (
+              <Link key={o.id} to={o.route} className={`obligation-pill ${o.urgency}`}>
+                <span className="ledger-icon" style={{ backgroundColor: `${o.color}1f`, color: o.color }}>
+                  <i className={o.icon} aria-hidden="true" />
                 </span>
-              ) : null}
-              <span className="text-background-50/85">
-                لي عند الآخرين: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(debts.lentOutstanding)}</strong>
-              </span>
-              <span className="text-background-50/85">
-                عليّ للآخرين: <strong className="font-semibold tabular-nums text-background-50">{formatMoney(debts.borrowedOutstanding)}</strong>
-              </span>
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-2 sm:flex-row lg:flex-col xl:flex-row">
-            <button
-              type="button"
-              onClick={() => openQuickAdd("expense")}
-              className="flex h-11 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-background-50 px-5 text-sm font-semibold text-primary-800 transition-transform active:scale-95"
-            >
-              <i className="ri-add-line text-lg" aria-hidden="true" />
-              إضافة مصروف
-            </button>
-            <button
-              type="button"
-              onClick={() => openQuickAdd("income")}
-              className="flex h-11 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-background-50/40 px-5 text-sm font-semibold text-background-50 transition-colors hover:bg-background-50/10"
-            >
-              <i className="ri-arrow-down-line text-lg" aria-hidden="true" />
-              إضافة دخل
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {recurringSummary.dueCount > 0 ? (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-primary-300/60 bg-primary-50 px-4 py-3 text-xs text-primary-800 dark:bg-primary-50 dark:text-primary-800">
-          <span className="flex items-center gap-2 font-medium">
-            <i className="ri-repeat-2-line text-base" aria-hidden="true" />
-            لديك {recurringSummary.dueCount} معاملة متكررة أو اشتراك حان موعد تسجيلها الآن.
-          </span>
-          <Link
-            to="/recurring"
-            className="inline-flex items-center gap-1 rounded-lg bg-primary-600 px-3 py-1.5 text-[11px] font-semibold text-background-50 transition-colors hover:bg-primary-700"
-          >
-            مراجعة وتسجيل
-            <i className="ri-arrow-left-line" aria-hidden="true" />
-          </Link>
-        </div>
-      ) : null}
-
-      <QuickPresetsCard />
-
-      <section className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard
-          label={`دخل ${monthLabel(month)}`}
-          value={formatMoney(stats.income)}
-          icon="ri-arrow-down-line"
-          tone="income"
-          hint={`${stats.incomeCount} معاملة دخل`}
-        />
-        <StatCard
-          label="مصروفات الشهر"
-          value={formatMoney(stats.expense)}
-          icon="ri-arrow-up-line"
-          tone="expense"
-          hint={`${stats.expenseCount} معاملة مصروف`}
-        />
-        <StatCard
-          label="صافي الدخل"
-          value={formatMoney(stats.net)}
-          icon="ri-scales-3-line"
-          tone={stats.net >= 0 ? "primary" : "expense"}
-          hint={stats.net >= 0 ? "الفائض بعد خصم المصروفات" : "أكثر مما دخلت هذا الشهر"}
-        />
-        <StatCard
-          label="متوسط المصروف اليومي"
-          value={formatMoney(average)}
-          icon="ri-calendar-line"
-          tone="accent"
-          hint={
-            expenseChange === null
-              ? "لا توجد بيانات للشهر السابق"
-              : `${expenseChange > 0 ? "أعلى" : "أقل"} بنسبة ${Math.abs(Math.round(expenseChange))}% من ${monthLabel(addMonths(month, -1))}`
-          }
-        />
-      </section>
-
-      <section className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-5">
-        <Card className="lg:col-span-2">
-          <CardHeader title="توزيع المصروفات" subtitle="حسب التصنيفات خلال الشهر" icon="ri-pie-chart-2-line" />
-          <CategoryPieChart byCategory={stats.byCategory} categories={categories} isDark={isDark} />
-        </Card>
-        <Card className="lg:col-span-3">
-          <CardHeader
-            title="المصروفات خلال أيام الشهر"
-            subtitle={`إجمالي ${formatMoney(stats.expense)} موزعة على ${stats.byDay.length} يوم`}
-            icon="ri-line-chart-line"
-            action={
-              <span className="rounded-full bg-background-100 px-2.5 py-1 text-[10px] font-medium text-foreground-500">
-                متوسط يومي {formatMoney(average, { compact: true })}
-              </span>
-            }
-          />
-          <DailyExpenseChart byDay={stats.byDay} isDark={isDark} />
-        </Card>
-      </section>
-
-      <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader
-            title="آخر المعاملات"
-            subtitle={`${monthList.length} معاملة في ${monthLabel(month)}`}
-            icon="ri-history-line"
-            action={
-              <Link
-                to="/transactions"
-                className="whitespace-nowrap rounded-lg bg-background-100 px-2.5 py-1.5 text-[11px] font-medium text-foreground-700 transition-colors hover:bg-background-200"
-              >
-                عرض الكل
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-foreground-950">{o.title}</p>
+                  <p className="text-[11px] text-foreground-500">
+                    {o.daysLeft < 0 ? `متأخر ${Math.abs(o.daysLeft)} يوم` : o.daysLeft === 0 ? "مستحق اليوم" : `بعد ${o.daysLeft} يوم`}
+                  </p>
+                </div>
+                <strong className="shrink-0 text-xs tabular-nums">{formatMoney(o.amount, { compact: true })}</strong>
               </Link>
-            }
-          />
-          {recent.length ? (
-            <div className="divide-y divide-background-100">
-              {recent.map((tx) => (
-                <TransactionRow
-                  key={tx.id}
-                  transaction={tx}
-                  categories={categories}
-                  accountName={accountName(tx.kind === "income" ? tx.accountId : tx.accountId)}
-                />
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              icon="ri-receipt-line"
-              title="لا توجد معاملات بعد"
-              description="ابدأ بتسجيل أول مصروف أو دخل لترى ملخصك المالي هنا."
-              action={
-                <Button icon="ri-add-line" onClick={() => openQuickAdd("expense")}>
-                  سجّل أول مصروف
-                </Button>
-              }
-            />
-          )}
+            ))}
+          </div>
         </Card>
-
-        <div className="flex flex-col gap-4">
-          <Card>
-            <CardHeader title="ميزانية الشهر" subtitle="مدى التزامك بالحد المحدد" icon="ri-pie-chart-line" />
-            {budget?.total ? (
-              <div>
-                <div className="flex items-end justify-between gap-2">
-                  <span className="font-heading text-lg font-semibold tabular-nums text-foreground-950">
-                    {formatMoney(stats.expense)}
-                  </span>
-                  <span className="text-[11px] text-foreground-500">من {formatMoney(budget.total)}</span>
-                </div>
-                <div className="mt-2">
-                  <Progress
-                    value={stats.expense}
-                    max={budget.total}
-                    color={stats.expense > budget.total ? "#c9544f" : stats.expense / budget.total > 0.8 ? "#c48b2c" : "#2f8f6b"}
-                    heightClassName="h-2.5"
-                  />
-                </div>
-                <p className="mt-2 text-[11px] text-foreground-500">
-                  {stats.expense > budget.total
-                    ? `تجاوزت الميزانية بـ ${formatMoney(stats.expense - budget.total)}`
-                    : `متبقي ${formatMoney(Math.max(budget.total - stats.expense, 0))} حتى نهاية الشهر`}
-                </p>
-                <Link
-                  to="/budgets"
-                  className="mt-3 inline-flex items-center gap-1 text-[11px] font-medium text-primary-700 hover:underline"
-                >
-                  إدارة الميزانية
-                  <i className="ri-arrow-left-line" aria-hidden="true" />
-                </Link>
-              </div>
-            ) : (
-              <div className="rounded-xl border border-dashed border-background-300 bg-background-100/60 p-4 text-center">
-                <p className="text-xs text-foreground-600">لم تحدد ميزانية لهذا الشهر بعد.</p>
-                <Link
-                  to="/budgets"
-                  className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-primary-700 hover:underline"
-                >
-                  <i className="ri-add-line" aria-hidden="true" />
-                  تحديد ميزانية الشهر
-                </Link>
-              </div>
-            )}
-          </Card>
-
-          <Card>
-            <CardHeader title="نظرة سريعة" subtitle="أهم أرقامك الآن" icon="ri-flashlight-line" />
-            <ul className="space-y-2.5 text-xs">
-              <li className="flex items-center justify-between gap-2">
-                <span className="text-foreground-600">عدد المعاملات</span>
-                <span className="font-semibold tabular-nums text-foreground-950">{transactions.length}</span>
-              </li>
-              <li className="flex items-center justify-between gap-2">
-                <span className="text-foreground-600">أعلى مصروف بالشهر</span>
-                <span className="font-semibold tabular-nums text-foreground-950">
-                  {stats.largestExpense ? formatMoney(stats.largestExpense.amount) : "—"}
-                </span>
-              </li>
-              <li className="flex items-center justify-between gap-2">
-                <span className="text-foreground-600">أهداف الادخار</span>
-                <span className="font-semibold tabular-nums text-foreground-950">{data.goals.length}</span>
-              </li>
-              <li className="flex items-center justify-between gap-2">
-                <span className="text-foreground-600">ديون قائمة</span>
-                <span className="font-semibold tabular-nums text-foreground-950">{data.debts.length}</span>
-              </li>
-              {instSummary.activeCount > 0 ? (
-                <li className="flex items-center justify-between gap-2">
-                  <span className="text-foreground-600">أقساط متبقية</span>
-                  <span className="font-semibold tabular-nums text-expense">
-                    {formatMoney(instSummary.remainingTotal, { compact: true })}
-                  </span>
-                </li>
-              ) : null}
-              <li className="flex items-center justify-between gap-2 border-t border-background-100 pt-2.5">
-                <span className="text-foreground-600">صافي الشهر</span>
-                <span className={`font-semibold tabular-nums ${stats.net >= 0 ? "text-income" : "text-expense"}`}>
-                  {formatMoney(stats.net)}
-                </span>
-              </li>
-            </ul>
-          </Card>
-        </div>
-      </section>
-
-      <p className="mt-6 text-center text-[10px] text-foreground-400">
-        {dailyAverageLabel(month, average)} · جميع البيانات محفوظة على جهازك فقط
-      </p>
-    </>
-  );
+      )}
+      {sections.map(key => <div key={key}>{panels[key]}</div>)}
+    </div>
+  </div>;
 }

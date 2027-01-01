@@ -1,20 +1,19 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState, useCallback } from "react";
 import { Outlet, useLocation } from "react-router-dom";
-import Sidebar, { BrandMark, SidebarNav } from "@/components/layout/Sidebar";
+import Sidebar, { BrandMark, SidebarNav, SidebarFoot } from "@/components/layout/Sidebar";
 import BottomNav from "@/components/layout/BottomNav";
 import ThemeToggle from "@/components/layout/ThemeToggle";
 import PrivacyToggle from "@/components/layout/PrivacyToggle";
 import BackupReminder from "@/components/layout/BackupReminder";
 import { QuickAddProvider, useQuickAdd } from "@/components/transaction/QuickAddProvider";
-import { useAuth } from "@/components/auth/LoginGate";
-import { useFinance } from "@/context/FinanceContext";
-import { formatMoney } from "@/lib/format";
+import Search from "./Search";
 
 function KeyboardShortcuts() {
   const { openQuickAdd } = useQuickAdd();
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
@@ -30,22 +29,23 @@ function KeyboardShortcuts() {
 }
 
 function MobileDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { netWorth } = useFinance();
-  const { lockApp } = useAuth();
 
   useEffect(() => {
     if (!open) return undefined;
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    document.addEventListener("keydown", close);
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
+      document.removeEventListener("keydown", close);
       document.body.style.overflow = previous;
     };
-  }, [open]);
+  }, [open, onClose]);
 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 lg:hidden">
+    <div role="dialog" aria-modal="true" aria-label="القائمة" className="fixed inset-0 z-50 lg:hidden">
       <button
         type="button"
         aria-label="إغلاق القائمة"
@@ -64,31 +64,9 @@ function MobileDrawer({ open, onClose }: { open: boolean; onClose: () => void })
             <i className="ri-close-line text-lg" aria-hidden="true" />
           </button>
         </div>
-        <div className="mt-5 flex-1 overflow-y-auto">
-          <SidebarNav onNavigate={onClose} />
-        </div>
-        <div className="mt-3 rounded-xl border border-background-200 bg-background-100 p-3">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[11px] text-foreground-500">إجمالي أموالي</span>
-            <div className="flex items-center gap-1">
-              <PrivacyToggle />
-              <ThemeToggle />
-            </div>
-          </div>
-          <p className="mt-1 font-heading text-sm font-semibold tabular-nums text-primary-700 dark:text-primary-600">
-            {formatMoney(netWorth)}
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              lockApp();
-            }}
-            className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-background-200 bg-background-50 py-2 text-xs font-medium text-foreground-700 transition-colors hover:bg-expense-soft hover:text-expense"
-          >
-            <i className="ri-lock-line text-sm" aria-hidden="true" />
-            قفل التطبيق
-          </button>
+        <div className="no-scrollbar flex flex-1 flex-col overflow-y-auto">
+          <SidebarNav onNavigate={onClose}/>
+          <SidebarFoot/>
         </div>
       </div>
     </div>
@@ -98,21 +76,23 @@ function MobileDrawer({ open, onClose }: { open: boolean; onClose: () => void })
 export default function AppShell() {
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
 
   useEffect(() => {
     setMenuOpen(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [location.pathname]);
+  }, [location.pathname, location.search]);
 
   return (
     <QuickAddProvider>
       <KeyboardShortcuts />
-      <div className="flex min-h-screen w-full bg-background-100">
+      <div className="app-shell flex min-h-screen w-full bg-background-100">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-background-200 bg-background-50/95 px-4 backdrop-blur lg:hidden">
+          <header className="phone-top lg:hidden">
             <BrandMark />
             <div className="flex items-center gap-1.5">
+              <Search />
               <PrivacyToggle />
               <ThemeToggle />
               <button
@@ -126,17 +106,17 @@ export default function AppShell() {
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 pb-28 pt-4 md:px-6 md:pt-6 lg:pb-10">
-            <BackupReminder />
-            <div key={location.pathname} className="animate-fade-up">
-              <Outlet />
+          <main className="workspace">
+            {location.pathname !== "/" && <BackupReminder />}
+            <div key={location.pathname === "/" ? "/" : location.key} className="route animate-fade-up">
+              <Suspense fallback={<p role="status">جارٍ التحميل…</p>}><Outlet /></Suspense>
             </div>
           </main>
 
           <BottomNav onMenu={() => setMenuOpen(true)} menuOpen={menuOpen} />
         </div>
       </div>
-      <MobileDrawer open={menuOpen} onClose={() => setMenuOpen(false)} />
+      <MobileDrawer open={menuOpen} onClose={closeMenu} />
     </QuickAddProvider>
   );
 }

@@ -1,45 +1,40 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Account, AccountType } from "@/types";
-import { ACCOUNT_TYPES, COLOR_SWATCHES, ICON_CHOICES } from "@/data/defaults";
+import { digits } from "@/lib/transactionTools";
+import { formatMoney } from "@/lib/format";
+import { ACCOUNT_TYPES, COLOR_SWATCHES, ICON_CHOICES, isWallet } from "@/data/defaults";
 import { useFinance } from "@/context/FinanceContext";
 import Modal from "@/components/ui/Modal";
 import Button from "@/components/ui/Button";
 import { Field, Input, Select } from "@/components/ui/Field";
 
 interface AccountModalProps {
-  open: boolean;
+  initialType: AccountType;
   onClose: () => void;
   account?: Account | null;
 }
 
-export default function AccountModal({ open, onClose, account }: AccountModalProps) {
+export default function AccountModal({ initialType, onClose, account }: AccountModalProps) {
   const { addAccount, updateAccount } = useFinance();
-  const [name, setName] = useState("");
-  const [type, setType] = useState<AccountType>("cash");
-  const [openingBalance, setOpeningBalance] = useState("0");
-  const [color, setColor] = useState(COLOR_SWATCHES[0]);
-  const [icon, setIcon] = useState(ICON_CHOICES[0]);
+  const preset = ACCOUNT_TYPES.find(item => item.value === initialType);
+  const [name, setName] = useState(account?.name ?? "");
+  const [type, setType] = useState(initialType);
+  const [openingBalance, setOpeningBalance] = useState(String(account?.openingBalance ?? 0));
+  const [color, setColor] = useState(account?.color ?? preset?.color ?? COLOR_SWATCHES[0]);
+  const [icon, setIcon] = useState(account?.icon ?? preset?.icon ?? ICON_CHOICES[0]);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!open) return;
-    if (account) {
-      setName(account.name);
-      setType(account.type);
-      setOpeningBalance(String(account.openingBalance));
-      setColor(account.color);
-      setIcon(account.icon);
-    } else {
-      setName("");
-      setType("cash");
-      setOpeningBalance("0");
-      setColor(COLOR_SWATCHES[0]);
-      setIcon(ICON_CHOICES[0]);
-    }
-    setError("");
-  }, [open, account]);
+  const wallet = isWallet(type);
+  const newWallet = !account && wallet;
+  const walletShortcut = !account && initialType === "wallet";
+  const balanceText = digits(openingBalance.trim());
+  const balance = Number(balanceText);
+  const unchanged = account && openingBalance === String(account.openingBalance);
+  const validBalance = unchanged || !balanceText || (
+    /^-?(?:\d+\.?\d{0,2}|\.\d{1,2})$/.test(balanceText) && Number.isSafeInteger(Math.round(balance * 100))
+  );
 
   const handleTypeChange = (value: AccountType) => {
+    setError("");
     setType(value);
     const preset = ACCOUNT_TYPES.find((item) => item.value === value);
     if (preset) {
@@ -50,10 +45,13 @@ export default function AccountModal({ open, onClose, account }: AccountModalPro
 
   const handleSave = () => {
     if (!name.trim()) {
-      setError("اكتب اسمًا للحساب.");
+      setError(wallet ? "اكتب اسم المحفظة." : "اكتب اسمًا للحساب.");
       return;
     }
-    const balance = Number(openingBalance) || 0;
+    if (!validBalance) {
+      setError("أدخل رصيدًا صحيحًا بحد أقصى رقمين بعد العلامة العشرية.");
+      return;
+    }
     const payload = { name: name.trim(), type, openingBalance: balance, color, icon };
     if (account) updateAccount(account.id, payload);
     else addAccount(payload);
@@ -62,27 +60,30 @@ export default function AccountModal({ open, onClose, account }: AccountModalPro
 
   return (
     <Modal
-      open={open}
+      open
       onClose={onClose}
-      title={account ? "تعديل الحساب" : "إضافة حساب جديد"}
-      description="يمكنك إضافة كاش أو إنستا باي أو محافظ إلكترونية أو حساب بنكي أو أي حساب مخصص."
+      title={account ? wallet ? "تعديل المحفظة" : "تعديل الحساب" : newWallet ? "إضافة محفظة" : "إضافة حساب جديد"}
+      description={newWallet
+        ? "سمّ المحفظة وأدخل رصيدها الحالي. سيُضاف إلى إجمالي أموالك دون احتسابه دخلًا."
+        : "يمكنك إضافة كاش أو إنستا باي أو محافظ إلكترونية أو حساب بنكي أو أي حساب مخصص."}
       footer={
         <>
+          {error && <p role="alert" className="basis-full rounded-xl bg-expense-soft px-3 py-2 text-xs text-expense">{error}</p>}
           <Button variant="outline" onClick={onClose}>
             إلغاء
           </Button>
           <Button icon="ri-check-line" onClick={handleSave}>
-            {account ? "حفظ التعديلات" : "إضافة الحساب"}
+            {account ? "حفظ التعديلات" : newWallet ? "إضافة المحفظة" : "إضافة الحساب"}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="اسم الحساب">
-            <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="مثال: محفظة فودافون كاش" maxLength={40} />
+        <div className={walletShortcut ? "" : "grid grid-cols-1 gap-3 sm:grid-cols-2"}>
+          <Field label={wallet ? "اسم المحفظة" : "اسم الحساب"}>
+            <Input value={name} onChange={(event) => setName(event.target.value)} placeholder={wallet ? "محفظة البيت" : "حسابي الشخصي"} maxLength={40} />
           </Field>
-          <Field label="نوع الحساب">
+          {!walletShortcut && <Field label="نوع الحساب">
             <Select value={type} onChange={(event) => handleTypeChange(event.target.value as AccountType)}>
               {ACCOUNT_TYPES.map((item) => (
                 <option key={item.value} value={item.value}>
@@ -90,14 +91,16 @@ export default function AccountModal({ open, onClose, account }: AccountModalPro
                 </option>
               ))}
             </Select>
-          </Field>
+          </Field>}
         </div>
 
-        <Field label="الرصيد الافتتاحي" hint="المبلغ الموجود حاليًا في هذا الحساب">
+        <Field label={newWallet ? "الرصيد الحالي بالجنيه" : "الرصيد الافتتاحي"}
+          hint={account ? "الرصيد قبل تسجيل الحركات" : newWallet ? "يمكنك البدء بصفر" : "المبلغ الموجود حاليًا في هذا الحساب"}>
           <Input
-            type="number"
+            dir="ltr"
             inputMode="decimal"
-            step="0.01"
+            placeholder="0"
+            onFocus={event => { if (openingBalance === "0") event.target.select(); }}
             value={openingBalance}
             onChange={(event) => setOpeningBalance(event.target.value)}
           />
@@ -152,14 +155,13 @@ export default function AccountModal({ open, onClose, account }: AccountModalPro
             <i className={`${icon} text-lg`} aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-foreground-950">{name || "اسم الحساب"}</p>
-            <p className="text-[11px] text-foreground-500">
-              {ACCOUNT_TYPES.find((item) => item.value === type)?.label} · رصيد افتتاحي {Number(openingBalance) || 0}
+            <p className="truncate text-sm font-medium text-foreground-950">{name || (wallet ? "اسم المحفظة" : "اسم الحساب")}</p>
+            <p className="text-[11px] text-foreground-500 tabular-nums">
+              {ACCOUNT_TYPES.find((item) => item.value === type)?.label} · رصيد افتتاحي {validBalance ? formatMoney(balance) : "—"}
             </p>
           </div>
         </div>
 
-        {error ? <p className="rounded-xl bg-expense-soft px-3 py-2 text-xs font-medium text-expense">{error}</p> : null}
       </div>
     </Modal>
   );

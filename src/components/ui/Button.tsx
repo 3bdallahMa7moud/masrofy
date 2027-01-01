@@ -41,7 +41,7 @@ export default function Button({
   return (
     <button
       type={type}
-      className={`inline-flex items-center justify-center font-medium whitespace-nowrap transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 disabled:opacity-50 disabled:cursor-not-allowed ${VARIANTS[variant]} ${SIZES[size]} ${block ? "w-full" : ""} ${className}`}
+      className={`action-button inline-flex items-center justify-center font-semibold whitespace-nowrap transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 disabled:opacity-50 disabled:cursor-not-allowed ${VARIANTS[variant]} ${SIZES[size]} ${block ? "w-full" : ""} ${className}`}
       {...rest}
     >
       {icon ? <i className={`${icon} text-base leading-none`} aria-hidden="true" /> : null}

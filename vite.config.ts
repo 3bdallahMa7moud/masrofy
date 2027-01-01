@@ -66,7 +66,7 @@ export default defineConfig({
           "react-i18next": ["useTranslation", "Trans"],
         },
       ],
-      dts: true,
+      dts: false,
     }),
   ],
   base,
@@ -76,7 +76,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@": resolve(__dirname, "./src"),
+      "@": resolve(import.meta.dirname, "./src"),
     },
   },
   server: {

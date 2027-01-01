@@ -1,11 +1,11 @@
+import { repeatInput, replaceCategory } from "@/lib/transactionTools";
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
-  useMemo,
-  useRef,
   useState,
+  useMemo,
   type ReactNode,
 } from "react";
 import type {
@@ -16,7 +16,9 @@ import type {
   Budget,
   Category,
   Debt,
+  DisplayUnit,
   FinanceData,
+  Gam3eya,
   Goal,
   Installment,
   QuickPreset,
@@ -27,16 +29,14 @@ import type {
 } from "@/types";
 import {
   createEmptyData,
-  loadData,
-  saveData,
   parseBackup,
   buildBackupPayload,
-  normalizeFinanceData,
 } from "@/lib/storage";
-import { fetchCloudVault, saveCloudVault } from "@/lib/supabase";
+import { useVault } from "./useVault";
+import { advanceDateYmd, canRemoveAccount, validInput, removalError, removeTransaction, localDay } from "@/lib/ledger";
 import { useAuth } from "@/components/auth/LoginGate";
 import { computeBalances, computeNetWorth, monthStats } from "@/lib/selectors";
-import { uid } from "@/lib/format";
+import { formatMoney, uid } from "@/lib/format";
 
 export type CloudSyncState = "local" | "loading" | "syncing" | "synced" | "error";
 
@@ -80,15 +80,7 @@ interface GoalInput {
   note?: string;
 }
 
-interface PresetInput {
-  title: string;
-  kind: "expense" | "income";
-  amount: number;
-  categoryId?: string;
-  accountId: string;
-  icon: string;
-  color: string;
-}
+type PresetInput = Omit<QuickPreset, "id">;
 
 interface RecurringInput {
   title: string;
@@ -123,19 +115,21 @@ interface AssetInput {
   note?: string;
 }
 
-function advanceDateYmd(ymd: string, cadence: RecurringCadence): string {
-  const parts = ymd.split("-").map(Number);
-  const base =
-    parts.length === 3 && parts.every(Number.isFinite)
-      ? new Date(parts[0], parts[1] - 1, parts[2])
-      : new Date();
-  if (cadence === "weekly") base.setDate(base.getDate() + 7);
-  else if (cadence === "yearly") base.setFullYear(base.getFullYear() + 1);
-  else base.setMonth(base.getMonth() + 1);
-  const y = base.getFullYear();
-  const m = String(base.getMonth() + 1).padStart(2, "0");
-  const d = String(base.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+interface Gam3eyaInput {
+  name: string;
+  monthlyShare: number;
+  totalMembers: number;
+  myTurn: number;
+  startMonth: string;
+  accountId: string;
+  note?: string;
+}
+
+interface PreferencesInput {
+  cycleStartDay?: number;
+  displayUnit?: DisplayUnit;
+  safetyBuffer?: number;
+  savingsTargetPct?: number;
 }
 
 interface FinanceContextValue {
@@ -149,6 +143,7 @@ interface FinanceContextValue {
   recurring: RecurringItem[];
   installments: Installment[];
   assets: AssetHolding[];
+  gam3eyas: Gam3eya[];
   balances: Record<string, number>;
   netWorth: number;
   addAccount: (input: AccountInput) => void;
@@ -157,9 +152,11 @@ interface FinanceContextValue {
   addCategory: (input: CategoryInput) => void;
   updateCategory: (id: string, input: CategoryInput) => void;
   deleteCategory: (id: string) => void;
-  addTransaction: (input: TransactionInput) => void;
-  updateTransaction: (id: string, input: TransactionInput) => void;
-  deleteTransaction: (id: string) => void;
+  addTransaction: (input: TransactionInput) => boolean;
+  updateTransaction: (id: string, input: TransactionInput) => boolean;
+  deleteTransaction: (id: string, restoredDate?: string) => void;
+  bulkUpdateCategory: (ids: string[], categoryId: string) => number;
+  bulkDeleteTransactions: (ids: string[]) => number;
   getBudget: (month: string) => Budget;
   setBudgetTotal: (month: string, total: number | null) => void;
   setCategoryBudget: (month: string, categoryId: string, amount: number | null) => void;
@@ -172,7 +169,8 @@ interface FinanceContextValue {
   depositToGoal: (goalId: string, amount: number, accountId: string) => boolean;
   withdrawFromGoal: (goalId: string, amount: number, accountId: string) => boolean;
   deleteGoal: (goalId: string, refundAccountId?: string) => void;
-  addPreset: (input: PresetInput) => void;
+  addPreset: (input: PresetInput) => boolean;
+  updatePreset: (id: string, input: PresetInput) => boolean;
   deletePreset: (id: string) => void;
   triggerPreset: (id: string) => boolean;
   addRecurring: (input: RecurringInput) => void;
@@ -185,12 +183,19 @@ interface FinanceContextValue {
   addAsset: (input: AssetInput) => void;
   updateAsset: (id: string, input: AssetInput) => void;
   updateAssetKindPrice: (kind: AssetKind, pricePerUnit: number) => void;
+  applyAssetMarketRates: (map: Partial<Record<AssetKind, number>>) => number;
   deleteAsset: (id: string) => void;
+  addGam3eya: (input: Gam3eyaInput) => void;
+  payGam3eyaMonth: (id: string, month: string) => boolean;
+  toggleGam3eyaReceived: (id: string) => void;
+  deleteGam3eya: (id: string) => void;
+  updatePreferences: (patch: PreferencesInput) => void;
   setTheme: (theme: "light" | "dark") => void;
   setPrivacyMode: (enabled: boolean) => void;
   togglePrivacyMode: () => void;
   exportBackup: () => string;
   importBackup: (text: string) => void;
+  replaceDataDirect: (next: FinanceData) => void;
   resetAll: () => void;
   syncState: CloudSyncState;
   lastSyncedAt: string | null;
@@ -203,114 +208,14 @@ const FinanceContext = createContext<FinanceContextValue | null>(null);
 const emptyBudget: Budget = { total: null, categories: {} };
 
 export function FinanceProvider({ children }: { children: ReactNode }) {
-  const { userId, isCloudAuth } = useAuth();
-  const [data, setData] = useState<FinanceData>(() => loadData());
-  const [syncState, setSyncState] = useState<CloudSyncState>(isCloudAuth ? "loading" : "local");
-  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
-  const [syncError, setSyncError] = useState<string | null>(null);
-
-  const hydratedRef = useRef(!isCloudAuth);
-  const skipNextPushRef = useRef(false);
-  const dataRef = useRef(data);
-  dataRef.current = data;
-
-  // Save to localStorage cache on every change
+  const { userId } = useAuth();
+  const { data, dataRef, setData, syncState, syncError, syncNow, lastSyncedAt, blocked, notice } = useVault(userId);
+  const [undo, setUndo] = useState<Transaction | null>(null);
   useEffect(() => {
-    saveData(data);
-  }, [data]);
-
-  // Initial load from Supabase when authenticated
-  useEffect(() => {
-    if (!isCloudAuth || !userId) {
-      hydratedRef.current = true;
-      setSyncState("local");
-      return undefined;
-    }
-
-    let cancelled = false;
-    hydratedRef.current = false;
-    setSyncState("loading");
-    setSyncError(null);
-
-    fetchCloudVault(userId)
-      .then(async (record) => {
-        if (cancelled) return;
-        if (record && record.data && typeof record.data === "object" && Array.isArray((record.data as Record<string, unknown>).accounts)) {
-          const normalized = normalizeFinanceData(record.data);
-          skipNextPushRef.current = true;
-          setData(normalized);
-          setLastSyncedAt(record.updated_at);
-          setSyncState("synced");
-          hydratedRef.current = true;
-        } else {
-          // First time using Supabase: push current local data to cloud
-          const updatedAt = await saveCloudVault(userId, dataRef.current);
-          if (cancelled) return;
-          setLastSyncedAt(updatedAt);
-          setSyncState("synced");
-          hydratedRef.current = true;
-        }
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setSyncError(err instanceof Error ? err.message : "تعذر الاتصال بـ Supabase");
-        setSyncState("error");
-        hydratedRef.current = true;
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isCloudAuth, userId]);
-
-  // Debounced auto-sync to Supabase on every data change
-  useEffect(() => {
-    if (!isCloudAuth || !userId || !hydratedRef.current) return undefined;
-    if (skipNextPushRef.current) {
-      skipNextPushRef.current = false;
-      return undefined;
-    }
-
-    setSyncState("syncing");
-    const timer = window.setTimeout(() => {
-      saveCloudVault(userId, data)
-        .then((updatedAt) => {
-          setLastSyncedAt(updatedAt);
-          setSyncError(null);
-          setSyncState("synced");
-        })
-        .catch((err) => {
-          setSyncError(err instanceof Error ? err.message : "تعذر الحفظ السحابي");
-          setSyncState("error");
-        });
-    }, 650);
-
+    if (!undo) return;
+    const timer = window.setTimeout(() => setUndo(null), 12000);
     return () => window.clearTimeout(timer);
-  }, [data, isCloudAuth, userId]);
-
-  const syncNow = useCallback(async () => {
-    if (!isCloudAuth || !userId) return;
-    setSyncState("syncing");
-    setSyncError(null);
-    try {
-      const updatedAt = await saveCloudVault(userId, dataRef.current);
-      setLastSyncedAt(updatedAt);
-      setSyncState("synced");
-    } catch (err) {
-      setSyncError(err instanceof Error ? err.message : "تعذر المزامنة");
-      setSyncState("error");
-    }
-  }, [isCloudAuth, userId]);
-
-  // Auto-retry sync when connection comes back online
-  useEffect(() => {
-    if (!isCloudAuth || !userId) return undefined;
-    const handleOnline = () => {
-      void syncNow();
-    };
-    window.addEventListener("online", handleOnline);
-    return () => window.removeEventListener("online", handleOnline);
-  }, [isCloudAuth, userId, syncNow]);
+  }, [undo]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -360,19 +265,12 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const deleteAccount = useCallback((id: string) => {
-    setData((prev) => ({
+    setData(prev => canRemoveAccount(prev, id) ? {
       ...prev,
-      accounts: prev.accounts.filter((account) => account.id !== id),
-      transactions: prev.transactions.filter((tx) => tx.accountId !== id && tx.toAccountId !== id),
-      debts: prev.debts.map((debt) => ({
-        ...debt,
-        payments: debt.payments.filter((payment) => payment.accountId !== id),
-      })),
-      presets: prev.presets.filter((preset) => preset.accountId !== id),
-      recurring: prev.recurring.filter((item) => item.accountId !== id),
-      installments: prev.installments.filter((item) => item.accountId !== id),
-    }));
-  }, []);
+      accounts: prev.accounts.filter(a => a.id !== id),
+      transactions: prev.transactions.filter(tx => tx.accountId !== id),
+    } : prev, true);
+  }, [setData]);
 
   const addCategory = useCallback((input: CategoryInput) => {
     setData((prev) => ({
@@ -406,16 +304,17 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       return {
         ...prev,
         categories: prev.categories.filter((category) => category.id !== id),
-        transactions: prev.transactions.map((tx) =>
-          tx.categoryId === id ? { ...tx, categoryId: fallback?.id } : tx,
-        ),
+        transactions: prev.transactions.map(tx => replaceCategory(tx, id, fallback?.id)),
+        presets: prev.presets.map(item => replaceCategory(item, id, fallback?.id)),
+        recurring: prev.recurring.map(item => replaceCategory(item, id, fallback?.id)),
+        installments: prev.installments.map(item => replaceCategory(item, id, fallback?.id)),
       };
     });
   }, []);
 
   const addTransaction = useCallback((input: TransactionInput) => {
+    if (!validInput(dataRef.current, input)) return false;
     const amount = Math.abs(input.amount);
-    if (!amount || !input.accountId) return;
     const transaction: Transaction = {
       id: uid("tx"),
       kind: input.kind,
@@ -424,20 +323,26 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       date: input.date || new Date().toISOString(),
       accountId: input.accountId,
       toAccountId: input.kind === "transfer" ? input.toAccountId : undefined,
-      categoryId: input.kind === "expense" ? input.categoryId : input.categoryId || undefined,
+      categoryId: input.categoryId || undefined,
+      splits: input.splits,
+      receipts: input.receipts,
+      receiptIds: input.receiptIds,
       note: input.note?.trim() || undefined,
       createdAt: new Date().toISOString(),
     };
     setData((prev) => ({ ...prev, transactions: [transaction, ...prev.transactions] }));
-  }, []);
+    setUndo(transaction);
+    return true;
+  }, [setData]);
 
   const updateTransaction = useCallback((id: string, input: TransactionInput) => {
+    if (!validInput(dataRef.current, input)) return false;
     const amount = Math.abs(input.amount);
-    if (!amount) return;
+    if (!dataRef.current.transactions.some(tx => tx.id === id && !tx.refId && ["income", "expense", "transfer"].includes(tx.kind))) return false;
     setData((prev) => ({
       ...prev,
       transactions: prev.transactions.map((tx) =>
-        tx.id === id
+        tx.id === id && !tx.refId && ["income", "expense", "transfer"].includes(tx.kind)
           ? {
               ...tx,
               kind: input.kind,
@@ -447,45 +352,53 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
               accountId: input.accountId,
               toAccountId: input.kind === "transfer" ? input.toAccountId : undefined,
               categoryId: input.categoryId || undefined,
+              splits: input.splits,
+              receipts: input.receipts,
+              receiptIds: input.receiptIds,
               note: input.note?.trim() || undefined,
             }
           : tx,
       ),
     }));
-  }, []);
+    return true;
+  }, [setData]);
 
-  const deleteTransaction = useCallback((id: string) => {
+  const deleteTransaction = useCallback((id: string, restoredDate?: string) => {
+    setData(prev => removeTransaction(prev, id, restoredDate));
+  }, [setData]);
+
+  const bulkUpdateCategory = useCallback((ids: string[], categoryId: string) => {
+    const idSet = new Set(ids);
+    if (!idSet.size || !dataRef.current.categories.some((c) => c.id === categoryId)) return 0;
+    let count = 0;
+    setData((prev) => ({
+      ...prev,
+      transactions: prev.transactions.map((tx) => {
+        if (!idSet.has(tx.id) || tx.kind !== "expense" || tx.refId) return tx;
+        count++;
+        return { ...tx, categoryId, splits: undefined };
+      }),
+    }));
+    return count;
+  }, [setData]);
+
+  const bulkDeleteTransactions = useCallback((ids: string[]) => {
+    const unique = Array.from(new Set(ids));
+    if (!unique.length) return 0;
+    let removed = 0;
     setData((prev) => {
-      const target = prev.transactions.find((tx) => tx.id === id);
-      let debts = prev.debts;
-      let goals = prev.goals;
-      if (target?.refId) {
-        if (target.kind === "debt_in" || target.kind === "debt_out") {
-          debts = prev.debts.map((debt) =>
-            debt.id === target.refId
-              ? { ...debt, payments: debt.payments.filter((payment) => payment.id !== target.id) }
-              : debt,
-          );
-        }
-        if (target.kind === "save") {
-          goals = prev.goals.map((goal) =>
-            goal.id === target.refId ? { ...goal, saved: Math.max(0, goal.saved - target.amount) } : goal,
-          );
-        }
-        if (target.kind === "save_out") {
-          goals = prev.goals.map((goal) =>
-            goal.id === target.refId ? { ...goal, saved: goal.saved + target.amount } : goal,
-          );
+      let cur = prev;
+      for (const id of unique) {
+        const next = removeTransaction(cur, id);
+        if (next !== cur) {
+          cur = next;
+          removed++;
         }
       }
-      return {
-        ...prev,
-        transactions: prev.transactions.filter((tx) => tx.id !== id),
-        debts,
-        goals,
-      };
-    });
-  }, []);
+      return cur;
+    }, true);
+    return removed;
+  }, [setData]);
 
   const getBudget = useCallback(
     (month: string): Budget => data.budgets[month] || emptyBudget,
@@ -622,6 +535,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       ),
       transactions: [transaction, ...prev.transactions],
     }));
+    setUndo(transaction);
     return true;
   }, []);
 
@@ -630,7 +544,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       ...prev,
       debts: prev.debts.filter((debt) => debt.id !== debtId),
       transactions: prev.transactions.filter((tx) => tx.refId !== debtId),
-    }));
+    }), true);
   }, []);
 
   const addGoal = useCallback((input: GoalInput) => {
@@ -674,6 +588,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       ),
       transactions: [transaction, ...prev.transactions],
     }));
+    setUndo(transaction);
     return true;
   }, []);
 
@@ -698,13 +613,14 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       ),
       transactions: [transaction, ...prev.transactions],
     }));
+    setUndo(transaction);
     return true;
   }, []);
 
   const deleteGoal = useCallback((goalId: string, refundAccountId?: string) => {
     setData((prev) => {
       const goal = prev.goals.find((item) => item.id === goalId);
-      if (!goal) return prev;
+      if (!goal || (goal.saved > 0 && !prev.accounts.some(a => a.id === refundAccountId))) return prev;
       let transactions = prev.transactions;
       if (goal.saved > 0 && refundAccountId) {
         transactions = [
@@ -715,6 +631,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
             title: `استرداد مدخرات: ${goal.name}`,
             date: new Date().toISOString(),
             accountId: refundAccountId,
+            refId: goal.id,
             createdAt: new Date().toISOString(),
           },
           ...transactions,
@@ -729,26 +646,23 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // --- Quick Presets ---
-  const addPreset = useCallback((input: PresetInput) => {
-    const amount = Math.abs(input.amount);
-    if (!input.title.trim() || !amount || !input.accountId) return;
-    setData((prev) => ({
+  const savePreset = useCallback((input: PresetInput, id?: string) => {
+    if (!input.title.trim() || !validInput(dataRef.current, { ...input, date: new Date().toISOString() })) return false;
+    if (id && !dataRef.current.presets.some(item => item.id === id)) return false;
+    const preset: QuickPreset = {
+      id: id ?? uid("pre"), title: input.title.trim(), kind: input.kind, amount: input.amount,
+      accountId: input.accountId, toAccountId: input.kind === "transfer" ? input.toAccountId : undefined,
+      categoryId: input.categoryId, splits: input.splits, note: input.note?.trim() || undefined,
+      icon: input.icon || "ri-flashlight-line", color: input.color || "#2F7E6A",
+    };
+    setData(prev => ({
       ...prev,
-      presets: [
-        ...prev.presets,
-        {
-          id: uid("pre"),
-          title: input.title.trim(),
-          kind: input.kind,
-          amount,
-          categoryId: input.categoryId || undefined,
-          accountId: input.accountId,
-          icon: input.icon || "ri-flashlight-line",
-          color: input.color || "#2F7E6A",
-        },
-      ],
+      presets: id ? prev.presets.map(item => item.id === id ? preset : item) : [...prev.presets, preset],
     }));
-  }, []);
+    return true;
+  }, [setData]);
+  const addPreset = useCallback((input: PresetInput) => savePreset(input), [savePreset]);
+  const updatePreset = useCallback((id: string, input: PresetInput) => savePreset(input, id), [savePreset]);
 
   const deletePreset = useCallback((id: string) => {
     setData((prev) => ({
@@ -759,20 +673,9 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
 
   const triggerPreset = useCallback((id: string) => {
     const preset = dataRef.current.presets.find((item) => item.id === id);
-    if (!preset) return false;
-    const tx: Transaction = {
-      id: uid("tx"),
-      kind: preset.kind,
-      amount: preset.amount,
-      title: preset.title,
-      date: new Date().toISOString(),
-      accountId: preset.accountId,
-      categoryId: preset.categoryId,
-      createdAt: new Date().toISOString(),
-    };
-    setData((prev) => ({ ...prev, transactions: [tx, ...prev.transactions] }));
-    return true;
-  }, []);
+    const input = preset && repeatInput(preset);
+    return input ? addTransaction(input) : false;
+  }, [addTransaction]);
 
   // --- Recurring & Subscriptions ---
   const addRecurring = useCallback((input: RecurringInput) => {
@@ -789,7 +692,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
           categoryId: input.categoryId || undefined,
           accountId: input.accountId,
           cadence: input.cadence,
-          nextDueDate: input.nextDueDate || new Date().toISOString().slice(0, 10),
+          nextDueDate: input.nextDueDate || localDay(),
           active: true,
           note: input.note?.trim() || undefined,
           createdAt: new Date().toISOString(),
@@ -820,8 +723,10 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       date: nowIso,
       accountId: item.accountId,
       categoryId: item.categoryId,
+      previousLoggedAt: item.lastLoggedAt,
       note: item.note || "معاملة متكررة",
       refId: item.id,
+      previousDueDate: item.nextDueDate,
       createdAt: nowIso,
     };
     setData((prev) => ({
@@ -831,12 +736,14 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
         entry.id === id
           ? {
               ...entry,
-              nextDueDate: advanceDateYmd(entry.nextDueDate, entry.cadence),
+              anchorDay: entry.anchorDay ?? Number(entry.nextDueDate.slice(-2)),
+              nextDueDate: advanceDateYmd(entry.nextDueDate, entry.cadence, entry.anchorDay),
               lastLoggedAt: nowIso,
             }
           : entry,
       ),
     }));
+    setUndo(tx);
     return true;
   }, []);
 
@@ -863,7 +770,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
           installmentAmount: amount,
           totalCount,
           paidCount,
-          nextDueDate: input.nextDueDate || new Date().toISOString().slice(0, 10),
+          nextDueDate: input.nextDueDate || localDay(),
           accountId: input.accountId,
           categoryId: input.categoryId || undefined,
           note: input.note?.trim() || undefined,
@@ -889,6 +796,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       categoryId: item.categoryId,
       note: item.provider ? `الجهة: ${item.provider}` : item.note,
       refId: item.id,
+      previousDueDate: item.nextDueDate,
       createdAt: nowIso,
     };
     setData((prev) => ({
@@ -899,11 +807,13 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
           ? {
               ...entry,
               paidCount: nextIndex,
-              nextDueDate: advanceDateYmd(entry.nextDueDate, "monthly"),
+              anchorDay: entry.anchorDay ?? Number(entry.nextDueDate.slice(-2)),
+              nextDueDate: advanceDateYmd(entry.nextDueDate, "monthly", entry.anchorDay),
             }
           : entry,
       ),
     }));
+    setUndo(tx);
     return true;
   }, []);
 
@@ -915,10 +825,17 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // --- Gold & Currency Assets ---
+  const appendHistory = (history: AssetHolding["priceHistory"], price: number) => {
+    const day = localDay();
+    const list = (history ?? []).filter((p) => p.date !== day);
+    return [...list, { date: day, price }].slice(-60);
+  };
+
   const addAsset = useCallback((input: AssetInput) => {
     const qty = Math.abs(input.quantity);
     if (!input.name.trim() || !qty) return;
     const nowIso = new Date().toISOString();
+    const price = Math.abs(input.currentPricePerUnit || input.buyPricePerUnit);
     setData((prev) => ({
       ...prev,
       assets: [
@@ -929,7 +846,8 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
           quantity: qty,
           unit: input.unit.trim() || "وحدة",
           buyPricePerUnit: Math.abs(input.buyPricePerUnit),
-          currentPricePerUnit: Math.abs(input.currentPricePerUnit || input.buyPricePerUnit),
+          currentPricePerUnit: price,
+          priceHistory: price > 0 ? [{ date: localDay(), price }] : undefined,
           note: input.note?.trim() || undefined,
           updatedAt: nowIso,
           createdAt: nowIso,
@@ -943,6 +861,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     const qty = Math.abs(input.quantity);
     if (!qty) return;
     const nowIso = new Date().toISOString();
+    const price = Math.abs(input.currentPricePerUnit);
     setData((prev) => ({
       ...prev,
       assets: prev.assets.map((item) =>
@@ -954,7 +873,8 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
               quantity: qty,
               unit: input.unit.trim() || item.unit,
               buyPricePerUnit: Math.abs(input.buyPricePerUnit),
-              currentPricePerUnit: Math.abs(input.currentPricePerUnit),
+              currentPricePerUnit: price,
+              priceHistory: price > 0 ? appendHistory(item.priceHistory, price) : item.priceHistory,
               note: input.note?.trim() || undefined,
               updatedAt: nowIso,
             }
@@ -970,15 +890,150 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     setData((prev) => ({
       ...prev,
       assets: prev.assets.map((item) =>
-        item.kind === kind ? { ...item, currentPricePerUnit: price, updatedAt: nowIso } : item,
+        item.kind === kind
+          ? {
+              ...item,
+              currentPricePerUnit: price,
+              priceHistory: appendHistory(item.priceHistory, price),
+              updatedAt: nowIso,
+            }
+          : item,
       ),
     }));
   }, []);
+
+  const applyAssetMarketRates = useCallback((map: Partial<Record<AssetKind, number>>) => {
+    let updatedCount = 0;
+    const nowIso = new Date().toISOString();
+    const nextAssets = dataRef.current.assets.map((item) => {
+      const nextPrice = map[item.kind];
+      if (!nextPrice || !Number.isFinite(nextPrice) || nextPrice <= 0) return item;
+      updatedCount++;
+      const rounded = Math.round(nextPrice * 100) / 100;
+      return {
+        ...item,
+        currentPricePerUnit: rounded,
+        priceHistory: appendHistory(item.priceHistory, rounded),
+        updatedAt: nowIso,
+      };
+    });
+    if (updatedCount > 0) {
+      setData((prev) => ({ ...prev, assets: nextAssets }));
+    }
+    return updatedCount;
+  }, [setData]);
 
   const deleteAsset = useCallback((id: string) => {
     setData((prev) => ({
       ...prev,
       assets: prev.assets.filter((item) => item.id !== id),
+    }));
+  }, []);
+
+  // --- Gam3eya (Egyptian Rotating Savings Circles) ---
+  const addGam3eya = useCallback((input: Gam3eyaInput) => {
+    const share = Math.abs(input.monthlyShare);
+    const members = Math.max(2, Math.round(input.totalMembers));
+    const turn = Math.min(members, Math.max(1, Math.round(input.myTurn)));
+    if (!input.name.trim() || !share || !input.accountId) return;
+    setData((prev) => ({
+      ...prev,
+      gam3eyas: [
+        {
+          id: uid("gam"),
+          name: input.name.trim(),
+          monthlyShare: share,
+          totalMembers: members,
+          myTurn: turn,
+          startMonth: input.startMonth,
+          paidMonths: [],
+          received: false,
+          accountId: input.accountId,
+          note: input.note?.trim() || undefined,
+          createdAt: new Date().toISOString(),
+        },
+        ...prev.gam3eyas,
+      ],
+    }));
+  }, []);
+
+  const payGam3eyaMonth = useCallback((id: string, month: string) => {
+    const item = dataRef.current.gam3eyas.find((g) => g.id === id);
+    if (!item || item.paidMonths.includes(month)) return false;
+    const nowIso = new Date().toISOString();
+    const tx: Transaction = {
+      id: uid("tx"),
+      kind: "save",
+      amount: item.monthlyShare,
+      title: `سهم جمعية: ${item.name}`,
+      date: nowIso,
+      accountId: item.accountId,
+      refId: item.id,
+      note: month,
+      createdAt: nowIso,
+    };
+    setData((prev) => ({
+      ...prev,
+      transactions: [tx, ...prev.transactions],
+      gam3eyas: prev.gam3eyas.map((g) =>
+        g.id === id ? { ...g, paidMonths: [...g.paidMonths, month].sort() } : g,
+      ),
+    }));
+    setUndo(tx);
+    return true;
+  }, []);
+
+  const toggleGam3eyaReceived = useCallback((id: string) => {
+    const item = dataRef.current.gam3eyas.find((g) => g.id === id);
+    if (!item) return;
+    const nextReceived = !item.received;
+    const nowIso = new Date().toISOString();
+    if (nextReceived) {
+      const payout = item.monthlyShare * item.totalMembers;
+      const tx: Transaction = {
+        id: uid("tx"),
+        kind: "save_out",
+        amount: payout,
+        title: `قبض جمعية: ${item.name}`,
+        date: nowIso,
+        accountId: item.accountId,
+        refId: item.id,
+        note: `الدور ${item.myTurn}/${item.totalMembers}`,
+        createdAt: nowIso,
+      };
+      setData((prev) => ({
+        ...prev,
+        transactions: [tx, ...prev.transactions],
+        gam3eyas: prev.gam3eyas.map((g) => (g.id === id ? { ...g, received: true } : g)),
+      }));
+      setUndo(tx);
+    } else {
+      setData((prev) => ({
+        ...prev,
+        transactions: prev.transactions.filter((tx) => !(tx.refId === id && tx.kind === "save_out")),
+        gam3eyas: prev.gam3eyas.map((g) => (g.id === id ? { ...g, received: false } : g)),
+      }));
+    }
+  }, []);
+
+  const deleteGam3eya = useCallback((id: string) => {
+    setData((prev) => ({
+      ...prev,
+      gam3eyas: prev.gam3eyas.filter((g) => g.id !== id),
+      transactions: prev.transactions.filter((tx) => tx.refId !== id),
+    }), true);
+  }, []);
+
+  const updatePreferences = useCallback((patch: PreferencesInput) => {
+    setData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        ...(patch.cycleStartDay !== undefined ? { cycleStartDay: Math.min(28, Math.max(1, Math.round(patch.cycleStartDay))) } : {}),
+        ...(patch.displayUnit !== undefined ? { displayUnit: patch.displayUnit } : {}),
+        ...(patch.safetyBuffer !== undefined ? { safetyBuffer: Math.max(0, patch.safetyBuffer) } : {}),
+        ...(patch.savingsTargetPct !== undefined ? { savingsTargetPct: Math.min(90, Math.max(0, patch.savingsTargetPct)) } : {}),
+      },
     }));
   }, []);
 
@@ -1015,8 +1070,12 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
         theme: prev.settings.theme,
         privacyMode: prev.settings.privacyMode,
       },
-    }));
-  }, []);
+    }), true);
+  }, [setData]);
+
+  const replaceDataDirect = useCallback((next: FinanceData) => {
+    setData(() => next, true);
+  }, [setData]);
 
   const resetAll = useCallback(() => {
     setData((prev) => {
@@ -1029,8 +1088,8 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
           privacyMode: prev.settings.privacyMode,
         },
       };
-    });
-  }, []);
+    }, true);
+  }, [setData]);
 
   const balances = useMemo(
     () => computeBalances(data.accounts, data.transactions),
@@ -1050,6 +1109,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     recurring: data.recurring,
     installments: data.installments,
     assets: data.assets,
+    gam3eyas: data.gam3eyas,
     balances,
     netWorth,
     addAccount,
@@ -1061,6 +1121,8 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     addTransaction,
     updateTransaction,
     deleteTransaction,
+    bulkUpdateCategory,
+    bulkDeleteTransactions,
     getBudget,
     setBudgetTotal,
     setCategoryBudget,
@@ -1074,6 +1136,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     withdrawFromGoal,
     deleteGoal,
     addPreset,
+    updatePreset,
     deletePreset,
     triggerPreset,
     addRecurring,
@@ -1086,12 +1149,19 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     addAsset,
     updateAsset,
     updateAssetKindPrice,
+    applyAssetMarketRates,
     deleteAsset,
+    addGam3eya,
+    payGam3eyaMonth,
+    toggleGam3eyaReceived,
+    deleteGam3eya,
+    updatePreferences,
     setTheme,
     setPrivacyMode,
     togglePrivacyMode,
     exportBackup,
     importBackup,
+    replaceDataDirect,
     resetAll,
     syncState,
     lastSyncedAt,
@@ -1099,7 +1169,23 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     syncNow,
   };
 
-  return <FinanceContext.Provider value={value}>{children}</FinanceContext.Provider>;
+  return (
+    <FinanceContext.Provider value={value}>
+      {notice}
+      {!blocked && children}
+      {!blocked && undo && data.transactions[0] === undo && !removalError(data, undo) && (
+        <div role="status" className="transaction-undo" dir="rtl">
+          <i className="ri-checkbox-circle-line" aria-hidden="true" />
+          <span className="truncate">تم تسجيل {data.settings.privacyMode ? "المعاملة" : undo.title + " · " + formatMoney(undo.amount)}</span>
+          <button type="button" onClick={() => {
+            if (dataRef.current.transactions[0] === undo) deleteTransaction(undo.id);
+            setUndo(null);
+          }}>تراجع</button>
+          <button type="button" aria-label="إخفاء التنبيه" onClick={() => setUndo(null)}><i className="ri-close-line" /></button>
+        </div>
+      )}
+    </FinanceContext.Provider>
+  );
 }
 
 export function useFinance(): FinanceContextValue {

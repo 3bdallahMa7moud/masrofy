@@ -8,7 +8,6 @@ import {
   type ReactNode,
 } from "react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
-import { loadData, saveData } from "@/lib/storage";
 
 const LOCAL_USERNAME = "Abdallah Mahmoud";
 const PASSWORD_SALT = "masrofy-local-login-v1";
@@ -100,7 +99,8 @@ export default function LoginGate({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [isDark, setIsDark] = useState<boolean>(() => {
-    const saved = loadData().settings.theme === "dark";
+    let saved = document.documentElement.classList.contains("dark");
+    try { saved = localStorage.getItem("masrofy.login.dark") === "1"; } catch { /* theme is optional */ }
     if (saved) document.documentElement.classList.add("dark");
     else document.documentElement.classList.remove("dark");
     return saved;
@@ -109,10 +109,9 @@ export default function LoginGate({ children }: { children: ReactNode }) {
   const toggleLoginTheme = () => {
     setIsDark((prev) => {
       const next = !prev;
+      try { localStorage.setItem("masrofy.login.dark", next ? "1" : "0"); } catch { /* theme is optional */ }
       if (next) document.documentElement.classList.add("dark");
       else document.documentElement.classList.remove("dark");
-      const current = loadData();
-      saveData({ ...current, settings: { ...current.settings, theme: next ? "dark" : "light" } });
       return next;
     });
   };
@@ -230,7 +229,7 @@ export default function LoginGate({ children }: { children: ReactNode }) {
 
   if (authenticated) {
     return (
-      <AuthContext.Provider
+      <AuthContext.Provider key={userId ?? "local"}
         value={{
           lockApp,
           userId,
@@ -244,73 +243,20 @@ export default function LoginGate({ children }: { children: ReactNode }) {
   }
 
   return (
-    <main
-      dir="rtl"
-      className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-background-100 px-4 py-10"
-    >
-      {/* Ambient background accents */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-32 start-1/2 h-[420px] w-[420px] -translate-x-1/2 rounded-full bg-primary-500/15 blur-3xl dark:bg-primary-500/20"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-32 end-1/4 h-[340px] w-[340px] rounded-full bg-accent-400/15 blur-3xl dark:bg-accent-500/15"
-      />
-
-      {/* Top utility bar */}
-      <div className="absolute inset-x-0 top-0 mx-auto flex w-full max-w-5xl items-center justify-between px-4 py-4 md:px-6">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary-600 text-background-50 shadow-sm">
-            <i className="ri-wallet-3-line text-lg" aria-hidden="true" />
-          </span>
-          <div>
-            <p className="font-heading text-sm font-semibold leading-tight text-foreground-950">مصروفاتي</p>
-            <p className="text-[10px] text-foreground-500">محفظتك الشخصية</p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={toggleLoginTheme}
-          aria-label={isDark ? "التبديل إلى الوضع النهاري" : "التبديل إلى الوضع الليلي"}
-          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-background-200 bg-background-50 text-foreground-600 transition-colors hover:border-primary-300 hover:text-primary-700"
-        >
-          <i className={`${isDark ? "ri-sun-line" : "ri-moon-line"} text-base`} aria-hidden="true" />
-        </button>
-      </div>
-
-      {/* Login card */}
-      <div className="relative z-10 w-full max-w-[420px] animate-fade-up">
-        <div className="overflow-hidden rounded-3xl border border-background-200 bg-background-50/95 shadow-float backdrop-blur-md">
-          {/* Emerald top hero strip */}
-          <div className="relative bg-primary-600 px-6 pb-7 pt-7 text-background-50">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -end-10 -top-10 h-36 w-36 rounded-full bg-accent-400/20 blur-2xl"
-            />
-            <div className="relative flex items-center justify-between gap-3">
-              <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-background-50/15 px-2.5 py-1 text-[11px] font-medium text-background-50/95 backdrop-blur-sm">
-                  <i
-                    className={isSupabaseConfigured ? "ri-cloud-line text-xs" : "ri-shield-keyhole-line text-xs"}
-                    aria-hidden="true"
-                  />
-                  {isSupabaseConfigured ? "مزامنة سحابية آمنة" : "دخول خاص ومحلي"}
-                </span>
-                <h1 className="mt-3 font-heading text-2xl font-bold tracking-tight">أهلًا بعودتك</h1>
-                <p className="mt-1 text-xs leading-5 text-background-50/80">
-                  {isSupabaseConfigured
-                    ? "سجّل دخولك للوصول لبياناتك المتزامنة من أي جهاز."
-                    : "سجّل دخولك لمتابعة حساباتك ومصروفاتك وأهدافك."}
-                </p>
-              </div>
-              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-background-50/15 text-background-50 ring-1 ring-background-50/25">
-                <i className="ri-lock-password-line text-2xl" aria-hidden="true" />
-              </div>
-            </div>
-          </div>
-
-          <form onSubmit={handleSubmit} className="p-6">
+    <main className="login-screen" dir="rtl">
+      <div className="login-side">
+        <header className="login-top">
+          <div className="identity"><img src="/icon.svg" width="44" height="44" alt="" />مصروفاتي</div>
+          <button type="button" onClick={toggleLoginTheme}
+            aria-label={isDark ? "التبديل إلى الوضع النهاري" : "التبديل إلى الوضع الليلي"}
+            className="tool-button">
+            <i className={isDark ? "ri-sun-line" : "ri-moon-line"} aria-hidden="true" />
+          </button>
+        </header>
+        <div className="login-form animate-fade-up">
+          <h1>أهلًا بعودتك</h1>
+          <p>سجّل دخولك لمتابعة حساباتك ومصروفاتك.</p>
+          <form onSubmit={handleSubmit}>
             <div className="space-y-4">
               <label className="block">
                 <span className="mb-1.5 block text-xs font-medium text-foreground-700">
@@ -371,7 +317,7 @@ export default function LoginGate({ children }: { children: ReactNode }) {
                     />
                     تذكرني على هذا الجهاز
                   </label>
-                  <span className="text-[11px] text-foreground-400">تشفير PBKDF2</span>
+
                 </div>
               ) : null}
             </div>
@@ -398,7 +344,7 @@ export default function LoginGate({ children }: { children: ReactNode }) {
                 </>
               ) : (
                 <>
-                  <span>دخول إلى المحفظة</span>
+                  <span>تسجيل الدخول</span>
                   <i className="ri-arrow-left-line text-base" aria-hidden="true" />
                 </>
               )}
@@ -406,15 +352,13 @@ export default function LoginGate({ children }: { children: ReactNode }) {
           </form>
         </div>
 
-        <p className="mt-5 flex items-center justify-center gap-1.5 text-center text-[11px] text-foreground-500">
-          <i
-            className={`${isSupabaseConfigured ? "ri-cloud-line" : "ri-hard-drive-2-line"} text-primary-600`}
-            aria-hidden="true"
-          />
-          {isSupabaseConfigured
-            ? "بياناتك محمية ومزامَنة عبر Supabase بين جميع أجهزتك"
-            : "بياناتك محفوظة محليًا على جهازك فقط ولا تُرسل لأي خادم"}
+        <p className="login-status">
+          <i className={isSupabaseConfigured ? "ri-cloud-line" : "ri-shield-check-line"} aria-hidden="true" />
+          {isSupabaseConfigured ? "المزامنة بين أجهزتك مفعّلة عبر Supabase" : "بياناتك محفوظة على هذا الجهاز فقط"}
         </p>
+      </div>
+      <div className="login-art" aria-hidden="true">
+        <div className="login-caption"><i className="ri-sparkling-2-fill" />كل أموالك في مكان واحد</div>
       </div>
     </main>
   );

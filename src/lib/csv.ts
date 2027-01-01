@@ -1,3 +1,4 @@
+import { categoryAmount } from "./transactionTools";
 import type { Account, Category, Transaction } from "@/types";
 import { formatDate } from "@/lib/format";
 
@@ -37,6 +38,7 @@ export function transactionsToCsv(
   transactions: Transaction[],
   accounts: Account[],
   categories: Category[],
+  categoryId?: string,
 ): string {
   const accountName = (id?: string) => accounts.find((account) => account.id === id)?.name || "";
   const categoryName = (id?: string) => categories.find((category) => category.id === id)?.name || "";
@@ -45,10 +47,10 @@ export function transactionsToCsv(
     formatDate(tx.date, true),
     KIND_LABELS[tx.kind],
     tx.title,
-    categoryName(tx.categoryId),
+    categoryId ? categoryName(categoryId) : tx.splits?.map(p => categoryName(p.categoryId) + " (" + p.amount + ")").join(" + ") || categoryName(tx.categoryId),
     accountName(tx.accountId),
     accountName(tx.toAccountId),
-    tx.amount,
+    categoryId ? categoryAmount(tx, categoryId) : tx.amount,
     tx.note || "",
   ]);
   const lines = [header, ...rows].map((row) => row.map(escapeCsv).join(","));

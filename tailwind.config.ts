@@ -5,6 +5,7 @@ export default {
   theme: {
     extend: {
       colors: {
+        expense: { DEFAULT: "oklch(var(--expense-500) / <alpha-value>)", 500: "oklch(var(--expense-500) / <alpha-value>)", soft: "oklch(var(--expense-soft) / <alpha-value>)" },
         background: {
           50: "oklch(var(--background-50) / <alpha-value>)",
           100: "oklch(var(--background-100) / <alpha-value>)",
@@ -79,12 +80,12 @@ export default {
         label: ["var(--font-label)"],
       },
       borderRadius: {
-        xl: "1rem",
-        "2xl": "1.25rem",
-        "3xl": "1.75rem",
+        xl: ".8rem",
+        "2xl": "1.1rem",
+        "3xl": "1.45rem",
       },
       boxShadow: {
-        card: "0 1px 2px 0 oklch(var(--foreground-950) / 0.04), 0 8px 24px -12px oklch(var(--foreground-950) / 0.12)",
+        card: "0 2px 5px #12382e04, 0 4px 16px #12382e03",
         float: "0 12px 40px -12px oklch(var(--foreground-950) / 0.28)",
       },
     },

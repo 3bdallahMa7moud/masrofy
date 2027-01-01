@@ -34,7 +34,15 @@ export type TxKind =
   | "save"
   | "save_out";
 
+export interface ExpensePart {
+  categoryId: string;
+  amount: number;
+}
+
 export interface Transaction {
+  splits?: ExpensePart[];
+  receipts?: string[];
+  receiptIds?: string[];
   id: string;
   kind: TxKind;
   amount: number;
@@ -45,6 +53,8 @@ export interface Transaction {
   categoryId?: string;
   note?: string;
   refId?: string;
+  previousDueDate?: string;
+  previousLoggedAt?: string;
   countAsExpense?: boolean;
   createdAt: string;
 }
@@ -92,13 +102,8 @@ export interface Goal {
   createdAt: string;
 }
 
-export interface QuickPreset {
+export interface QuickPreset extends Omit<TransactionInput, "date" | "receipts"> {
   id: string;
-  title: string;
-  kind: "expense" | "income";
-  amount: number;
-  categoryId?: string;
-  accountId: string;
   icon: string;
   color: string;
 }
@@ -114,6 +119,7 @@ export interface RecurringItem {
   accountId: string;
   cadence: RecurringCadence;
   nextDueDate: string;
+  anchorDay?: number;
   active: boolean;
   note?: string;
   lastLoggedAt?: string;
@@ -128,6 +134,7 @@ export interface Installment {
   totalCount: number;
   paidCount: number;
   nextDueDate: string;
+  anchorDay?: number;
   accountId: string;
   categoryId?: string;
   note?: string;
@@ -135,6 +142,11 @@ export interface Installment {
 }
 
 export type AssetKind = "gold_24" | "gold_21" | "gold_18" | "usd" | "eur" | "sar" | "other";
+
+export interface PricePoint {
+  date: string; // YYYY-MM-DD
+  price: number;
+}
 
 export interface AssetHolding {
   id: string;
@@ -144,8 +156,25 @@ export interface AssetHolding {
   unit: string;
   buyPricePerUnit: number;
   currentPricePerUnit: number;
+  priceHistory?: PricePoint[];
   note?: string;
   updatedAt: string;
+  createdAt: string;
+}
+
+export type DisplayUnit = "EGP" | "USD" | "GOLD21";
+
+export interface Gam3eya {
+  id: string;
+  name: string;
+  monthlyShare: number;
+  totalMembers: number;
+  myTurn: number;
+  startMonth: string; // YYYY-MM
+  paidMonths: string[]; // YYYY-MM entries paid
+  received: boolean;
+  accountId: string;
+  note?: string;
   createdAt: string;
 }
 
@@ -153,6 +182,10 @@ export interface Settings {
   theme: "light" | "dark";
   privacyMode: boolean;
   lastBackupAt: string | null;
+  cycleStartDay?: number;
+  displayUnit?: DisplayUnit;
+  safetyBuffer?: number;
+  savingsTargetPct?: number;
 }
 
 export interface FinanceData {
@@ -167,11 +200,15 @@ export interface FinanceData {
   recurring: RecurringItem[];
   installments: Installment[];
   assets: AssetHolding[];
+  gam3eyas: Gam3eya[];
   closures: Record<string, MonthClosure>;
   settings: Settings;
 }
 
 export interface TransactionInput {
+  splits?: ExpensePart[];
+  receipts?: string[];
+  receiptIds?: string[];
   kind: "expense" | "income" | "transfer";
   amount: number;
   title: string;

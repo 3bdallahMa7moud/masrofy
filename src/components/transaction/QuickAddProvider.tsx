@@ -26,19 +26,19 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const close = useCallback(() => setOpen(false), []);
+  const close = useCallback(() => { setOpen(false); setEditing(null); }, []);
   const value = useMemo(() => ({ openQuickAdd }), [openQuickAdd]);
 
   return (
     <QuickAddContext.Provider value={value}>
       {children}
-      <TransactionModal
+      {open && <TransactionModal
         open={open}
         onClose={close}
         defaultKind={kind}
         transaction={editing}
         defaultAccountId={presetAccount}
-      />
+      />}
     </QuickAddContext.Provider>
   );
 }

@@ -1,4 +1,5 @@
-import type { AssetHolding, Debt, FinanceData, Goal, Installment, RecurringItem, Transaction } from "@/types";
+import { localDay } from "@/lib/ledger";
+import type { AssetHolding, Debt, FinanceData, Gam3eya, Goal, Installment, RecurringItem, Transaction } from "@/types";
 import { daysInMonth, monthKeyOf } from "@/lib/format";
 
 export interface AccountEffect {
@@ -89,8 +90,13 @@ export function monthStats(transactions: Transaction[], month: string): MonthSta
     if (isExpenseLike(tx)) {
       expense += tx.amount;
       expenseCount += 1;
-      const key = tx.kind === "debt_out" ? DEBT_PAYMENT_CATEGORY_ID : tx.categoryId || "other";
-      byCategory[key] = (byCategory[key] || 0) + tx.amount;
+      if (tx.kind === "expense" && tx.splits) {
+        for (const part of tx.splits)
+          byCategory[part.categoryId] = (byCategory[part.categoryId] || 0) + part.amount;
+      } else {
+        const key = tx.kind === "debt_out" ? DEBT_PAYMENT_CATEGORY_ID : tx.categoryId || "other";
+        byCategory[key] = (byCategory[key] || 0) + tx.amount;
+      }
       const day = new Date(tx.date).getDate();
       if (byDay[day - 1] !== undefined) byDay[day - 1] += tx.amount;
       if (!largestExpense || tx.amount > largestExpense.amount) largestExpense = tx;
@@ -162,7 +168,7 @@ export function installmentsSummary(installments: Installment[]): {
 }
 
 export function recurringMonthlyTotals(items: RecurringItem[]): { expense: number; income: number; dueCount: number } {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   let expense = 0;
   let income = 0;
   let dueCount = 0;
@@ -181,12 +187,20 @@ export function recurringMonthlyTotals(items: RecurringItem[]): { expense: numbe
   return { expense, income, dueCount };
 }
 
+export function gam3eyasNetBalance(gam3eyas: Gam3eya[]): number {
+  return gam3eyas.reduce((sum, g) => {
+    const paidIn = g.paidMonths.length * g.monthlyShare;
+    const payout = g.received ? g.totalMembers * g.monthlyShare : 0;
+    return sum + (paidIn - payout);
+  }, 0);
+}
+
 export function computeNetWorth(data: FinanceData): number {
   const balances = computeBalances(data.accounts, data.transactions);
   const accountsTotalValue = Object.values(balances).reduce((sum, value) => sum + value, 0);
   const { lentOutstanding, borrowedOutstanding } = debtsTotals(data.debts);
   const { value: assetsValue } = assetsTotals(data.assets);
-  return accountsTotalValue + goalsTotal(data.goals) + assetsValue + lentOutstanding - borrowedOutstanding;
+  return accountsTotalValue + goalsTotal(data.goals) + assetsValue + gam3eyasNetBalance(data.gam3eyas) + lentOutstanding - borrowedOutstanding;
 }
 
 export function accountsTotal(data: FinanceData): number {

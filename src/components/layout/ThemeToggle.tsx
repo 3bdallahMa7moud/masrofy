@@ -9,7 +9,7 @@ export default function ThemeToggle({ className = "" }: { className?: string }) 
       onClick={() => setTheme(isDark ? "light" : "dark")}
       aria-label={isDark ? "التبديل إلى الوضع النهاري" : "التبديل إلى الوضع الليلي"}
       title={isDark ? "الوضع النهاري" : "الوضع الليلي"}
-      className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-background-200 bg-background-50 text-foreground-600 transition-colors hover:border-primary-300 hover:text-primary-700 ${className}`}
+      className={`tool-button flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-background-200 bg-background-50 text-foreground-600 transition-colors hover:border-primary-300 hover:text-primary-700 ${className}`}
     >
       <i className={`${isDark ? "ri-sun-line" : "ri-moon-line"} text-base`} aria-hidden="true" />
     </button>

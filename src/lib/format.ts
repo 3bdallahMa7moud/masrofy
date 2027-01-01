@@ -45,6 +45,10 @@ export function monthKeyOfDate(date: Date): string {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}`;
 }
 
+export function validMonth(value: string) {
+  return /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value);
+}
+
 export function currentMonthKey(): string {
   return monthKeyOfDate(new Date());
 }

@@ -7,3 +7,7 @@ dist
 auto-imports.d.ts
 
 .vercel
+
+.env
+.env.*
+!.env.example

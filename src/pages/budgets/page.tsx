@@ -1,3 +1,5 @@
+import { validMonth } from "@/lib/format";
+import { useSearchParams } from "react-router-dom";
 import { useMemo, useState } from "react";
 import { useFinance } from "@/context/FinanceContext";
 import { PageHeader } from "@/components/ui/StatCard";
@@ -7,41 +9,39 @@ import MonthNav from "@/components/ui/MonthNav";
 import Progress from "@/components/ui/Progress";
 import Modal from "@/components/ui/Modal";
 import { addMonths, currentMonthKey, formatDate, formatMoney, monthLabel } from "@/lib/format";
-import { monthStats } from "@/lib/selectors";
+import { cycleStats, suggestSmartBudget } from "@/lib/insights";
 
-function usageColor(ratio: number): string {
-  if (ratio > 1) return "#c9544f";
-  if (ratio >= 0.8) return "#c48b2c";
-  return "#2f8f6b";
+function usageColor(ratio: number, pacePct: number): string {
+  if (ratio > 1) return "#d95b43";
+  if (ratio >= 0.85 || ratio * 100 > pacePct + 14) return "#d4933e";
+  return "#129a73";
 }
 
 export default function BudgetsPage() {
   const { data, categories, transactions, getBudget, setBudgetTotal, setCategoryBudget, closeMonth, reopenMonth } =
     useFinance();
-  const [month, setMonth] = useState(currentMonthKey());
+  const [params] = useSearchParams();
+  const selected = params.get("month") ?? "";
+  const [month, setMonth] = useState(validMonth(selected) ? selected : currentMonthKey());
   const [confirmClose, setConfirmClose] = useState(false);
   const [notice, setNotice] = useState("");
 
+  const cycleStartDay = data.settings.cycleStartDay || 1;
   const budget = getBudget(month);
-  const stats = useMemo(() => monthStats(transactions, month), [transactions, month]);
+  const stats = useMemo(() => cycleStats(transactions, month, cycleStartDay), [transactions, month, cycleStartDay]);
   const closure = data.closures[month];
   const prevBudget = data.budgets[addMonths(month, -1)];
 
   const totalRatio = budget.total ? stats.expense / budget.total : 0;
+  const pctUsed = budget.total ? Math.round(totalRatio * 100) : 0;
   const remaining = budget.total ? budget.total - stats.expense : 0;
+  const pacePct = stats.cycle.daysTotal > 0 ? Math.min(100, Math.round((stats.cycle.daysElapsed / stats.cycle.daysTotal) * 100)) : 0;
 
   const spentFor = (categoryId: string) => stats.byCategory[categoryId] || 0;
 
   const overBudget = categories.filter((category) => {
     const limit = budget.categories[category.id];
     return limit ? spentFor(category.id) > limit : false;
-  });
-
-  const nearLimit = categories.filter((category) => {
-    const limit = budget.categories[category.id];
-    if (!limit) return false;
-    const used = spentFor(category.id);
-    return used / limit >= 0.8 && used <= limit;
   });
 
   const copyPrevious = () => {
@@ -56,16 +56,43 @@ export default function BudgetsPage() {
     setNotice(`تم نسخ ميزانية ${monthLabel(addMonths(month, -1))} إلى هذا الشهر.`);
   };
 
+  const applySmartSuggestion = () => {
+    const suggestion = suggestSmartBudget(transactions, categories, month);
+    if (!suggestion.monthsUsed || !suggestion.total) {
+      setNotice("سجّل مصروفات لشهر سابق على الأقل ليتمكن النظام من اقتراح ميزانية تلقائية.");
+      return;
+    }
+    setBudgetTotal(month, suggestion.total);
+    categories.forEach((cat) => {
+      setCategoryBudget(month, cat.id, suggestion.categories[cat.id] ?? null);
+    });
+    setNotice(`تم تطبيق ميزانية مقترحة (${formatMoney(suggestion.total)}) بناءً على متوسط آخر ${suggestion.monthsUsed} شهور.`);
+  };
+
+  // Radial gauge math
+  const r = 52;
+  const circ = 2 * Math.PI * r;
+  const clampedPct = Math.min(100, Math.max(0, pctUsed));
+  const dashOffset = circ - (circ * clampedPct) / 100;
+  const gaugeStroke = totalRatio > 1 ? "#ff8a75" : totalRatio >= 0.85 ? "#f3d284" : "#36d3a3";
+
   return (
     <>
       <PageHeader
         title="الميزانية الشهرية"
-        subtitle="حدّد سقف مصروفاتك لكل شهر وتابع كم تبقّى لك قبل نهاية الشهر."
-        actions={<MonthNav month={month} onChange={setMonth} />}
+        subtitle={stats.cycle.isCustom ? `دورة الراتب المخصّصة: ${stats.cycle.label}` : "حدّد سقف مصروفاتك وتابع وتيرة صرفك مقابل أيام الشهر."}
+        actions={
+          <>
+            <Button variant="outline" icon="ri-sparkling-2-line" onClick={applySmartSuggestion}>
+              اقتراح تلقائي
+            </Button>
+            <MonthNav month={month} onChange={setMonth} />
+          </>
+        }
       />
 
       {notice ? (
-        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl bg-primary-50 px-3 py-2 text-xs text-primary-800 dark:bg-primary-50 dark:text-primary-800">
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl bg-primary-50 px-3 py-2 text-xs text-primary-800">
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice("")} aria-label="إغلاق" className="cursor-pointer">
             <i className="ri-close-line" aria-hidden="true" />
@@ -74,95 +101,106 @@ export default function BudgetsPage() {
       ) : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader
-            title={`ميزانية ${monthLabel(month)}`}
-            subtitle="الميزانية الإجمالية لكل مصروفات الشهر"
-            icon="ri-wallet-line"
-            action={
-              <button
-                type="button"
-                onClick={copyPrevious}
-                className="cursor-pointer whitespace-nowrap rounded-lg bg-background-100 px-2.5 py-1.5 text-[11px] font-medium text-foreground-700 transition-colors hover:bg-background-200"
-              >
-                نسخ ميزانية الشهر السابق
-              </button>
-            }
-          />
-
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
-            <label className="flex-1">
-              <span className="mb-1.5 block text-xs font-medium text-foreground-700">الميزانية الكلية (ج.م)</span>
-              <input
-                type="number"
-                min="0"
-                step="50"
-                value={budget.total ?? ""}
-                onChange={(event) => setBudgetTotal(month, event.target.value ? Number(event.target.value) : null)}
-                placeholder="مثال: 8000"
-                className="w-full box-border rounded-xl border border-background-300 bg-background-50 px-3.5 py-2.5 font-heading text-lg font-semibold tabular-nums text-foreground-950 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
-              />
-            </label>
-            <div className="flex gap-3">
-              <div className="rounded-xl bg-expense-soft px-3 py-2">
-                <p className="text-[10px] text-foreground-600">المستخدم</p>
-                <p className="font-heading text-sm font-semibold tabular-nums text-expense">{formatMoney(stats.expense)}</p>
-              </div>
-              <div className="rounded-xl bg-income-soft px-3 py-2">
-                <p className="text-[10px] text-foreground-600">المتبقي</p>
-                <p className={`font-heading text-sm font-semibold tabular-nums ${remaining < 0 ? "text-expense" : "text-income"}`}>
-                  {formatMoney(remaining)}
-                </p>
-              </div>
+        {/* Hero Radial Budget Card */}
+        <section className="budget-hero lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-[#dff9ee]">
+                <i className="ri-calendar-check-line text-[#f3d284]" aria-hidden="true" />
+                {stats.cycle.isCustom ? stats.cycle.label : monthLabel(month)}
+                {stats.cycle.daysElapsed > 0 ? ` · اليوم ${stats.cycle.daysElapsed} من ${stats.cycle.daysTotal}` : ""}
+              </span>
+              <h2 className="mt-2 font-heading text-xl font-bold">
+                {budget.total
+                  ? totalRatio > 1
+                    ? "تجاوزت السقف المحدد"
+                    : pctUsed > pacePct + 12
+                      ? "وتيرة الصرف أسرع من الشهر"
+                      : "داخل المسار الآمن"
+                  : "حدّد سقف الميزانية الكلي"}
+              </h2>
             </div>
+            <button
+              type="button"
+              onClick={copyPrevious}
+              className="cursor-pointer rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20"
+            >
+              نسخ الشهر السابق
+            </button>
           </div>
 
-          {budget.total ? (
-            <div className="mt-4">
-              <Progress value={stats.expense} max={budget.total} color={usageColor(totalRatio)} heightClassName="h-3" />
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <span className="text-foreground-500">{Math.round(totalRatio * 100)}% من الميزانية مستخدم</span>
-                {totalRatio > 1 ? (
-                  <span className="font-medium text-expense">
-                    تجاوزت الميزانية بـ {formatMoney(stats.expense - budget.total)}
-                  </span>
-                ) : totalRatio >= 0.8 ? (
-                  <span className="font-medium text-warning">اقتربت من الحد الأقصى، انتبه لمصروفاتك</span>
-                ) : (
-                  <span className="font-medium text-income">أنت داخل الحد المسموح</span>
-                )}
+          <div className="mt-5 flex flex-col items-center gap-6 sm:flex-row">
+            {/* Radial Gauge */}
+            <div className="relative h-32 w-32 shrink-0">
+              <svg viewBox="0 0 128 128" className="h-full w-full -rotate-90" aria-hidden="true">
+                <circle cx="64" cy="64" r={r} fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="11" />
+                <circle
+                  cx="64"
+                  cy="64"
+                  r={r}
+                  fill="none"
+                  stroke={gaugeStroke}
+                  strokeWidth="11"
+                  strokeLinecap="round"
+                  strokeDasharray={circ}
+                  strokeDashoffset={dashOffset}
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center">
+                <strong className="font-heading text-2xl font-extrabold tabular-nums">{budget.total ? `${pctUsed}%` : "—"}</strong>
+                <span className="text-[10.5px] text-[#c7eee0]">مستخدم</span>
               </div>
             </div>
-          ) : (
-            <p className="mt-4 rounded-xl bg-background-100 px-3 py-2.5 text-[11px] leading-5 text-foreground-500">
-              <i className="ri-information-line me-1 align-middle" aria-hidden="true" />
-              لم تحدد ميزانية إجمالية بعد. اكتب المبلغ بالأعلى وسيتم حفظه تلقائيًا.
-            </p>
-          )}
 
-          {overBudget.length || nearLimit.length ? (
-            <div className="mt-4 space-y-2">
-              {overBudget.map((category) => (
-                <div key={category.id} className="flex items-center gap-2 rounded-lg bg-expense-soft px-3 py-2 text-[11px] text-expense">
-                  <i className="ri-alert-line" aria-hidden="true" />
-                  تجاوزت ميزانية «{category.name}» بـ {formatMoney(spentFor(category.id) - (budget.categories[category.id] || 0))}
+            <div className="w-full flex-1 space-y-3">
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-xl bg-white/10 p-3 backdrop-blur-sm">
+                  <p className="text-[11px] text-[#cdeee2]">المصروف</p>
+                  <p className="mt-1 font-heading text-sm font-bold tabular-nums sm:text-base">{formatMoney(stats.expense)}</p>
                 </div>
-              ))}
-              {nearLimit.map((category) => (
-                <div key={category.id} className="flex items-center gap-2 rounded-lg bg-warning-soft px-3 py-2 text-[11px] text-warning">
-                  <i className="ri-error-warning-line" aria-hidden="true" />
-                  اقتربت من حد «{category.name}» — متبقي {formatMoney((budget.categories[category.id] || 0) - spentFor(category.id))}
+                <div className="rounded-xl bg-white/10 p-3 backdrop-blur-sm">
+                  <p className="text-[11px] text-[#cdeee2]">المتبقي</p>
+                  <p className={`mt-1 font-heading text-sm font-bold tabular-nums sm:text-base ${remaining < 0 ? "text-[#ffd0c7]" : "text-[#8ce7c6]"}`}>
+                    {budget.total ? formatMoney(remaining) : "—"}
+                  </p>
                 </div>
-              ))}
+                <div className="rounded-xl bg-white/10 p-3 backdrop-blur-sm">
+                  <label className="block">
+                    <span className="text-[11px] text-[#cdeee2]">السقف (ج.م)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="50"
+                      value={budget.total ?? ""}
+                      onChange={(event) => setBudgetTotal(month, event.target.value ? Number(event.target.value) : null)}
+                      placeholder="8000"
+                      aria-label="الميزانية الكلية"
+                      className="mt-0.5 w-full bg-transparent font-heading text-sm font-bold tabular-nums text-white placeholder:text-white/40 focus:outline-none sm:text-base"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {overBudget.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  {overBudget.map((cat) => (
+                    <span key={cat.id} className="inline-flex items-center gap-1 rounded-full bg-[#d95b43]/30 px-2.5 py-0.5 text-[#ffe1db]">
+                      <i className="ri-alert-line" aria-hidden="true" />
+                      تجاوز {cat.name}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
-          ) : null}
-        </Card>
+          </div>
+        </section>
 
+        {/* Month Closure Card */}
         <Card>
-          <CardHeader title="ملخص وإغلاق الشهر" subtitle="راجع الشهر ثم أغلقه" icon="ri-lock-line" />
+          <CardHeader title="إغلاق الشهر" subtitle="احفظ ملخصاً نهائياً للفترة" icon="ri-lock-line" />
           {closure ? (
             <div className="space-y-3">
-              <span className="inline-flex items-center gap-1 rounded-full bg-primary-50 px-2.5 py-1 text-[11px] font-medium text-primary-800 dark:bg-primary-50 dark:text-primary-800">
+              <span className="inline-flex items-center gap-1 rounded-full bg-primary-50 px-2.5 py-1 text-[11px] font-semibold text-primary-800">
                 <i className="ri-lock-2-line" aria-hidden="true" />
                 شهر مغلق
               </span>
@@ -177,11 +215,9 @@ export default function BudgetsPage() {
                 </div>
                 <div className="flex justify-between gap-2 border-t border-background-200 pt-2">
                   <span className="text-foreground-600">الصافي</span>
-                  <span className={`font-semibold tabular-nums ${closure.net >= 0 ? "text-income" : "text-expense"}`}>
-                    {formatMoney(closure.net)}
-                  </span>
+                  <span className={`font-semibold tabular-nums ${closure.net >= 0 ? "text-income" : "text-expense"}`}>{formatMoney(closure.net)}</span>
                 </div>
-                <p className="text-[10px] text-foreground-400">تم الإغلاق في {formatDate(closure.closedAt, true)}</p>
+                <p className="text-[10px] text-foreground-400">أُغلق في {formatDate(closure.closedAt, true)}</p>
               </div>
               <Button variant="outline" icon="ri-lock-unlock-line" block onClick={() => reopenMonth(month)}>
                 إعادة فتح الشهر
@@ -200,18 +236,9 @@ export default function BudgetsPage() {
                 </div>
                 <div className="flex justify-between gap-2 border-t border-background-200 pt-2">
                   <span className="text-foreground-600">الصافي</span>
-                  <span className={`font-semibold tabular-nums ${stats.net >= 0 ? "text-income" : "text-expense"}`}>
-                    {formatMoney(stats.net)}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-foreground-600">عدد المعاملات</span>
-                  <span className="font-semibold tabular-nums text-foreground-950">{stats.count}</span>
+                  <span className={`font-semibold tabular-nums ${stats.net >= 0 ? "text-income" : "text-expense"}`}>{formatMoney(stats.net)}</span>
                 </div>
               </div>
-              <p className="text-[11px] leading-5 text-foreground-500">
-                إغلاق الشهر يحفظ ملخصًا نهائيًا له ولا يمنع إضافة معاملات جديدة لاحقًا.
-              </p>
               <Button icon="ri-lock-line" block onClick={() => setConfirmClose(true)}>
                 مراجعة وإغلاق الشهر
               </Button>
@@ -220,10 +247,11 @@ export default function BudgetsPage() {
         </Card>
       </div>
 
+      {/* Category Budgets with Pace Markers */}
       <Card className="mt-4">
         <CardHeader
-          title="ميزانية كل تصنيف"
-          subtitle="حدد سقفًا لكل تصنيف لتعرف أين تذهب أموالك"
+          title="ميزانية التصنيفات ومؤشر الوتيرة"
+          subtitle={stats.cycle.daysElapsed > 0 ? `الخط الرأسي يشير إلى اليوم ${stats.cycle.daysElapsed} من الدورة (${pacePct}%)` : "حدد سقفاً لكل تصنيف"}
           icon="ri-list-check-2"
         />
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -231,16 +259,22 @@ export default function BudgetsPage() {
             const limit = budget.categories[category.id];
             const used = spentFor(category.id);
             const ratio = limit ? used / limit : 0;
+            const barColor = limit ? usageColor(ratio, pacePct) : "#8A8F98";
             return (
-              <div key={category.id} className="rounded-xl border border-background-200 bg-background-50 p-3">
-                <div className="flex items-center gap-2">
+              <div key={category.id} className="rounded-2xl border border-background-200 bg-background-50 p-3.5 transition-colors hover:border-primary-300">
+                <div className="flex items-center gap-2.5">
                   <span
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
                     style={{ backgroundColor: `${category.color}1f`, color: category.color }}
                   >
-                    <i className={`${category.icon} text-sm`} aria-hidden="true" />
+                    <i className={`${category.icon} text-base`} aria-hidden="true" />
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground-900">{category.name}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-bold text-foreground-950">{category.name}</p>
+                    <p className="text-[11px] tabular-nums text-foreground-500">
+                      صرف {formatMoney(used, { currency: false })} {limit ? `من ${formatMoney(limit)}` : ""}
+                    </p>
+                  </div>
                   <input
                     type="number"
                     min="0"
@@ -249,23 +283,30 @@ export default function BudgetsPage() {
                     onChange={(event) =>
                       setCategoryBudget(month, category.id, event.target.value ? Number(event.target.value) : null)
                     }
-                    placeholder="بدون حد"
+                    placeholder="سقف"
                     aria-label={`ميزانية ${category.name}`}
-                    className="w-24 box-border rounded-lg border border-background-300 bg-background-50 px-2 py-1.5 text-end text-xs tabular-nums text-foreground-950 focus:border-primary-500 focus:outline-none"
+                    className="w-24 box-border rounded-xl border border-background-300 bg-background-100 px-2.5 py-1.5 text-end text-xs font-semibold tabular-nums text-foreground-950 focus:border-primary-500 focus:bg-background-50 focus:outline-none"
                   />
                 </div>
-                <div className="mt-2.5">
-                  <Progress value={used} max={limit || used || 1} color={limit ? usageColor(ratio) : "#8A8F98"} />
+                <div className="pace-bar-wrap mt-3">
+                  <Progress value={used} max={limit || used || 1} color={barColor} heightClassName="h-2.5" />
+                  {limit && stats.cycle.daysElapsed > 0 && stats.cycle.daysElapsed < stats.cycle.daysTotal && (
+                    <div className="pace-tick" style={{ insetInlineStart: `${pacePct}%` }}>
+                      <span>اليوم {stats.cycle.daysElapsed}</span>
+                    </div>
+                  )}
                 </div>
-                <div className="mt-1.5 flex items-center justify-between text-[10px]">
-                  <span className="text-foreground-500">صرف {formatMoney(used, { currency: false })}</span>
+                <div className="mt-1 flex items-center justify-between text-[10.5px] tabular-nums">
                   {limit ? (
-                    <span className={ratio > 1 ? "font-medium text-expense" : "text-foreground-500"}>
-                      {ratio > 1 ? `تجاوز ${formatMoney(used - limit, { currency: false })}` : `متبقي ${formatMoney(limit - used, { currency: false })}`}
+                    <span className={ratio > 1 ? "font-semibold text-expense" : ratio * 100 > pacePct + 14 ? "font-medium text-warning" : "text-income"}>
+                      {ratio > 1
+                        ? `تجاوز ${formatMoney(used - limit)}`
+                        : `متبقي ${formatMoney(limit - used)}`}
                     </span>
                   ) : (
                     <span className="text-foreground-400">لم تحدد حدًا</span>
                   )}
+                  {limit && <span className="font-semibold text-foreground-600">{Math.round(ratio * 100)}%</span>}
                 </div>
               </div>
             );
@@ -281,9 +322,7 @@ export default function BudgetsPage() {
         size="sm"
         footer={
           <>
-            <Button variant="outline" onClick={() => setConfirmClose(false)}>
-              إلغاء
-            </Button>
+            <Button variant="outline" onClick={() => setConfirmClose(false)}>إلغاء</Button>
             <Button
               icon="ri-lock-line"
               onClick={() => {
